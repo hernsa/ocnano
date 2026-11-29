@@ -10,7 +10,10 @@ export const ID = Schema.String.pipe(
   Schema.brand("Provider.ID"),
   Schema.annotate({ identifier: "Provider.ID" }),
   statics((schema) => ({
-    ocnano: schema.make("ocnano"),
+    // The runtime id of the OC Nano provider is "opencode" (packages/ai/src/providers/ocnano.ts).
+    // "ocnano" is the integration and web-search id, not the provider id - see
+    // packages/core/src/plugin/provider/ocnano.ts:464 and :507.
+    ocnano: schema.make("opencode"),
     anthropic: schema.make("anthropic"),
     openai: schema.make("openai"),
     google: schema.make("google"),
