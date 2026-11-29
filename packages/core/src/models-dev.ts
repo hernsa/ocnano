@@ -16,6 +16,8 @@ import { Provider } from "./provider.js"
 import { Variant } from "./variant.js"
 import { KV } from "./kv.js"
 import snapshotText from "./models-dev/snapshot.txt" with { type: "text" }
+import packed, { deferredProvider } from "./models-dev/packed.js"
+import { gzipSync } from "node:zlib"
 import { isV1, toV2 } from "./models-dev/v1.js"
 
 // Only the fields ocnano reads are decoded. Unknown keys are ignored, and a model that
@@ -170,7 +172,7 @@ const BUILDS_OWN_URL = new Set([
   "aisdk:watsonx-ai-provider",
 ])
 
-const normalize = Effect.fnUntraced(function* (catalog: Record<string, unknown>) {
+const normalize = Effect.fnUntraced(function* (catalog: Record<string, unknown>, deferModels = false) {
   const failed: { readonly model: string; readonly issue: unknown }[] = []
   const unknown = new Set<string>()
   const snapshots = Object.values(isV1(catalog) ? toV2(catalog) : catalog).flatMap((value) => {
@@ -199,6 +201,12 @@ const normalize = Effect.fnUntraced(function* (catalog: Record<string, unknown>)
       package: packageName,
       ...(baseURL ? { settings: { baseURL } } : {}),
     } satisfies Provider.Info
+    if (deferModels) {
+      // A refreshed or file-backed catalog can outlive many sessions. Keep only
+      // its routing metadata and compressed source until this provider is used.
+      const payload = gzipSync(JSON.stringify({ [item.id]: value }), { level: 1 })
+      return [deferredProvider(info, [...item.env], payload, decodeProviderSnapshot)]
+    }
     const models = sources.flatMap((source) => {
       const baseCost = cost(source.model.cost)
       const id = Model.ID.make(source.model.id)
@@ -498,24 +506,21 @@ export const catalogPath = `/experimental/v2.0/api.json?type=${TYPES.join(",")}`
 
 export const decodeSnapshot = (text: string) => decodeCatalog(text).pipe(Effect.flatMap(normalize))
 
-// Bundled snapshot of the catalog at `catalogPath`, committed at
-// packages/core/src/models-dev/snapshot.txt and refreshed via
-// `bun run script/update-models-snapshot.ts`. Release builds bundle the live
-// catalog in its place when it can be fetched. Decoded and normalized once per
-// isolate: the snapshot is a multi-MB module-level constant and one isolate can
-// host many runtimes (Cloudflare colocates Durable Object instances), so
-// per-runtime decoding would multiply the cost.
+function decodeProviderSnapshot(text: string): readonly Snapshot[] {
+  return Effect.runSync(decodeSnapshot(text))
+}
+
+// Multiple runtimes in an isolate share one directory of providers. Release
+// builds already contain the directory, while source runs derive it from JSON.
 let bundledCache: readonly Snapshot[] | undefined
-const bundledSnapshot = Effect.suspend(() =>
-  bundledCache
-    ? Effect.succeed(bundledCache)
-    : decodeSnapshot(snapshotText).pipe(
-        Effect.map((snapshot) => {
-          bundledCache = snapshot
-          return bundledCache
-        }),
-      ),
-)
+const bundledSnapshot = Effect.suspend(() => {
+  if (bundledCache) return Effect.succeed(bundledCache)
+  if (packed) return Effect.succeed((bundledCache = packed(decodeProviderSnapshot)))
+  return decodeCatalog(snapshotText).pipe(
+    Effect.flatMap((catalog) => normalize(catalog, true)),
+    Effect.map((directory) => (bundledCache = directory)),
+  )
+})
 
 // Versioned so an entry cached from the v1 API is never read as v2.
 function cacheKey(source: string) {
@@ -637,9 +642,9 @@ export const layer = (options?: Options) =>
 
       const populate = Effect.gen(function* () {
         const fromFile = yield* loadFromFile
-        if (fromFile) return yield* normalize(fromFile)
+        if (fromFile) return yield* normalize(fromFile, true)
         const cached = options?.file ? undefined : yield* loadFromCache()
-        if (cached) return yield* normalize(cached.catalog)
+        if (cached) return yield* normalize(cached.catalog, true)
         const bundled = yield* loadSnapshot
         if (bundled) return bundled
         if (!fetch) return []
@@ -650,7 +655,7 @@ export const layer = (options?: Options) =>
             return yield* fetchAndWrite()
           }),
         )
-        return yield* normalize(catalog)
+        return yield* normalize(catalog, true)
       }).pipe(Effect.withSpan("ModelsDev.populate"), Effect.orDie)
 
       const [cachedGet, invalidate] = yield* Effect.cachedInvalidateWithTTL(populate, Duration.infinity)

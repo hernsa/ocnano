@@ -1,6 +1,8 @@
 import type { BunPlugin } from "bun"
+import { gzipSync } from "node:zlib"
 import { Effect, Schema } from "effect"
 import { ModelsDev } from "../src/models-dev"
+import { isV1, toV2 } from "../src/models-dev/v1"
 
 // A floor, not equality: guards against an error page or a truncated body
 // that still parses as a small object.
@@ -73,10 +75,22 @@ export async function bundledModelsSnapshot() {
 }
 
 export function modelsSnapshotPlugin(text: string): BunPlugin {
+  const raw: Record<string, unknown> = JSON.parse(text)
+  const catalog = isV1(raw) ? toV2(raw) : raw
+  const rows = Object.entries(catalog).flatMap(([key, value]) => {
+    const provider = JSON.stringify({ [key]: value })
+    const [snapshot] = Effect.runSync(ModelsDev.decodeSnapshot(provider))
+    if (!snapshot) return []
+    return [[snapshot.info, snapshot.environment, gzipSync(provider).toString("base64")]]
+  })
   return {
     name: "ocnano-models-snapshot",
     setup(build) {
-      build.onLoad({ filter: /models-dev[/\\]snapshot\.txt$/ }, () => ({ contents: text, loader: "text" }))
+      build.onLoad({ filter: /models-dev[/\\]snapshot\.txt$/ }, () => ({ contents: "{}", loader: "text" }))
+      build.onLoad({ filter: /models-dev[/\\]packed-data\.ts$/ }, () => ({
+        loader: "js",
+        contents: `export default ${JSON.stringify(rows)}`,
+      }))
     },
   }
 }
