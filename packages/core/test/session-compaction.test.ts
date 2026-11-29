@@ -17,6 +17,7 @@ import { LayerNode } from "@ocnano/util/effect/layer-node"
 import { Bus } from "@ocnano/core/bus"
 import { EventTable } from "@ocnano/core/event/sql"
 import { Instructions } from "@ocnano/core/instructions/index"
+import { SessionBlob } from "@ocnano/core/session/blob"
 import { SessionCompaction } from "@ocnano/core/session/compaction"
 import type { SessionContext } from "@ocnano/core/session/context"
 import { MessageDecodeError } from "@ocnano/core/session/error"
@@ -29,6 +30,7 @@ import { Token } from "@ocnano/core/util/token"
 import { SessionProjector } from "@ocnano/core/session/projector"
 import { SessionRunnerModel } from "@ocnano/core/session/runner/model"
 import { toLLMMessages } from "@ocnano/core/session/runner/to-llm-message"
+import { SessionStored } from "@ocnano/core/session/stored"
 import { SessionMessageTable, SessionTable } from "@ocnano/core/session/sql"
 import { SessionStore } from "@ocnano/core/session/store"
 import { Session } from "@ocnano/core/session"
@@ -203,6 +205,91 @@ it.effect("summaries written before kept-message references keep their stored re
       metadata: { recent: "[User]: Kept question as flattened then" },
     })
     expect(compaction).not.toHaveProperty("recent")
+  }),
+)
+
+it.effect("native retention reads users in order after the last local (not provider) compaction", () =>
+  Effect.gen(function* () {
+    const sessionID = Session.ID.make("ses_native_retention")
+    yield* insertSession(sessionID)
+    const first = textUser("Keep the user before the provider checkpoint")
+    const second = textUser("Keep the user after the provider checkpoint")
+    const checkpoint = (native?: SessionMessage.CompactionCompleted["native"]) =>
+      SessionMessage.CompactionCompleted.make({
+        id: SessionMessage.ID.create(),
+        type: "compaction",
+        status: "completed",
+        reason: "auto",
+        summary: "summary",
+        time: { created: DateTime.makeUnsafe(0) },
+        ...(native === undefined ? {} : { native }),
+      })
+    yield* storeMessages(sessionID, [
+      textUser("Already summarized by a local compaction"),
+      checkpoint(),
+      first,
+      checkpoint({ messages: [Message.user("The provider snapshot")] }),
+      second,
+    ])
+    const { db } = yield* Database.Service
+    // An assistant outside the retained set need not be read or decoded.
+    yield* db
+      .insert(SessionMessageTable)
+      .values({
+        id: SessionMessage.ID.create(),
+        session_id: sessionID,
+        type: "assistant",
+        seq: 6,
+        time_created: 0,
+        data: sql`'{}'`,
+      })
+      .run()
+      .pipe(Effect.orDie)
+    expect(yield* SessionHistory.usersAfterLocalCompaction(db, sessionID)).toEqual([first, second])
+  }),
+)
+
+it.effect("history restores blob refs across read batches, including a single large blob", () =>
+  Effect.gen(function* () {
+    const sessionID = Session.ID.make("ses_batch_media")
+    yield* insertSession(sessionID)
+    const { db } = yield* Database.Service
+    const mime = "application/octet-stream"
+    const blobs = [1, 9].map((size) => {
+      const data = Buffer.alloc(size * 1024 * 1024, size)
+      return { hash: SessionBlob.hashBytes(data), mime, data, bytes: data.byteLength }
+    })
+    yield* SessionBlob.save(db, blobs)
+    const missing = "0".repeat(64)
+    yield* db
+      .insert(SessionMessageTable)
+      .values({
+        id: SessionMessage.ID.create(),
+        session_id: sessionID,
+        type: "user",
+        seq: 1,
+        time_created: 0,
+        data: {
+          text: "Files",
+          time: { created: 0 },
+          files: [blobs[1].hash, missing, blobs[0].hash, blobs[1].hash].map((hash) => ({
+            uri: SessionStored.ref(hash),
+            mime,
+            source: { type: "inline" },
+          })),
+        },
+      })
+      .run()
+      .pipe(Effect.orDie)
+    const [user] = yield* SessionHistory.usersAfterLocalCompaction(db, sessionID)
+    const payloads = user?.type === "user" ? user.files?.map((file) => file.data) : undefined
+    const large = blobs[1].data.toString("base64")
+    expect(payloads).toEqual([
+      large,
+      Buffer.from(`[media unavailable: ${mime}]`).toString("base64"),
+      blobs[0].data.toString("base64"),
+      large,
+    ])
   }),
 )
 

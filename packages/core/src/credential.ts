@@ -1,6 +1,6 @@
 export * as Credential from "./credential.js"
 
-import { asc, desc, eq, type SQL } from "drizzle-orm"
+import { asc, desc, eq, like, notLike, type SQL } from "drizzle-orm"
 import { Cause, Clock, Context, Duration, Effect, Fiber, Layer, Schema } from "effect"
 import { Credential } from "@ocnano/schema/credential"
 import { CredentialLegacy } from "@ocnano/schema/credential-legacy"
@@ -10,12 +10,13 @@ import { Bus } from "./bus.js"
 import { makeGlobalNode } from "@ocnano/util/effect/app-node"
 import { EffectFlock } from "@ocnano/util/effect-flock"
 import { CredentialTable } from "./credential/sql.js"
+import { protectCredentialKey } from "./credential/key-permissions.js"
 import { ErrorSummary } from "./util/error-summary.js"
 import { FSUtil } from "@ocnano/util/fs-util"
 import { Global } from "@ocnano/util/global"
 import path from "node:path"
-import { writeFile } from "node:fs/promises"
-import { createCipheriv, createDecipheriv, randomBytes } from "node:crypto"
+import { link, rm, writeFile } from "node:fs/promises"
+import { createCipheriv, createDecipheriv, randomBytes, randomUUID } from "node:crypto"
 
 const ENCRYPTION_PREFIX = "ocnano-enc-v1:"
 const KEY_FILE = "credential.key"
@@ -30,37 +31,45 @@ function encryptionKeyPath(data: string) {
   return path.join(data, KEY_FILE)
 }
 
-let keyCache: Buffer | undefined
-
-function loadOrCreateKey(fs: FSUtil.Interface, data: string): Effect.Effect<Buffer> {
+function loadOrCreateKey(
+  fs: FSUtil.Interface,
+  flock: EffectFlock.Interface,
+  data: string,
+  hasEncryptedRows: Effect.Effect<boolean>,
+) {
   return Effect.gen(function* () {
-    if (keyCache) return keyCache
     const keyPath = encryptionKeyPath(data)
-    // Effect failures travel in the error channel, so a JavaScript try/catch
-    // never sees them: a missing key file has to be handled here. The create is
-    // exclusive, so two processes racing here cannot end up with different
-    // keys, and every reader ends up with the one that was written first.
-    // A create that fails because the file is already there is not a failure:
-    // the key already on disk is the one every process must use, so the
-    // failure is swallowed and the file is read back.
-    yield* Effect.tryPromise({
-      try: () => writeFile(keyPath, randomBytes(KEY_LENGTH), { flag: "wx", mode: 0o600 }),
-      catch: () => undefined,
-    }).pipe(Effect.catch(() => Effect.void))
-    const key = yield* fs
-      .readFile(keyPath)
-      .pipe(
-        Effect.map((buf) => Buffer.from(buf)),
-        Effect.flatMap((buf) =>
-          buf.length === KEY_LENGTH
-            ? Effect.succeed(buf)
-            : Effect.die(new Error(`Credential key is ${buf.length} bytes, expected ${KEY_LENGTH}`)),
-        ),
-        Effect.orDie,
-      )
-    keyCache = key
+    const exists = yield* Effect.tryPromise({
+      try: async () => {
+        await protectCredentialKey(keyPath)
+        return true
+      },
+      catch: (error) => error as NodeJS.ErrnoException,
+    }).pipe(Effect.catchIf((error) => error.code === "ENOENT", () => Effect.succeed(false)))
+    if (exists) {
+      const existing = yield* fs.readFile(keyPath)
+      if (existing.length !== KEY_LENGTH)
+        return yield* Effect.die(new Error(`Credential key is ${existing.length} bytes, expected ${KEY_LENGTH}`))
+      return Buffer.from(existing)
+    }
+    if (yield* hasEncryptedRows)
+      return yield* Effect.die(new Error("Credential key is missing for encrypted credentials"))
+    const key = randomBytes(KEY_LENGTH)
+    const temporary = `${keyPath}.${randomUUID()}.tmp`
+    // Publish the complete protected file without replacing an existing key.
+    // The lock coordinates upgraded processes, and the link also protects against old writers.
+    yield* Effect.promise(async () => {
+      try {
+        await writeFile(temporary, "", { flag: "wx", mode: 0o600 })
+        await protectCredentialKey(temporary)
+        await writeFile(temporary, key, { flush: true })
+        await link(temporary, keyPath)
+      } finally {
+        await rm(temporary, { force: true })
+      }
+    })
     return key
-  }).pipe(Effect.orDie)
+  }).pipe(flock.withLock("credential-key", data), Effect.orDie)
 }
 
 function encryptValue(value: unknown, key: Buffer): string {
@@ -160,16 +169,41 @@ export class Service extends Context.Service<Service, Interface>()("@ocnano/Cred
 const layer = Layer.effect(
   Service,
   Effect.gen(function* () {
-    const db = (yield* Database.Service).db
+    const { db } = yield* Database.Service
     const bus = yield* Bus.Service
     const flock = yield* EffectFlock.Service
     const scope = yield* Effect.scope
     const fs = yield* FSUtil.Service
     const global = yield* Global.Service
     const pending = new Map<ID, Fiber.Fiber<OAuth | undefined, unknown>>()
-    // Rows written before v2.1 may carry the old key credential shape; decryptValue
-    // falls back to the legacy schema for unencrypted rows.
-    const key = yield* loadOrCreateKey(fs, global.data)
+    const encrypted = `"${ENCRYPTION_PREFIX}%`
+    const hasEncryptedRows = db
+      .select({ id: CredentialTable.id })
+      .from(CredentialTable)
+      .where(like(CredentialTable.value, encrypted))
+      .limit(1)
+      .get()
+      .pipe(Effect.map((row) => row !== undefined), Effect.orDie)
+    const key = yield* loadOrCreateKey(fs, flock, global.data, hasEncryptedRows)
+    // Encrypt each existing value in place. Preserve the original JSON payload,
+    // including fields older versions still need for decoding.
+    const migrated = yield* db.transaction((tx) =>
+      Effect.gen(function* () {
+        const legacy = yield* tx
+          .select({ id: CredentialTable.id, value: CredentialTable.value, updated: CredentialTable.time_updated })
+          .from(CredentialTable)
+          .where(notLike(CredentialTable.value, encrypted))
+          .all()
+        for (const row of legacy)
+          yield* tx
+            .update(CredentialTable)
+            .set({ value: encryptValue(row.value, key) as unknown as Credential.Value, time_updated: row.updated })
+            .where(eq(CredentialTable.id, row.id))
+            .run()
+        return legacy.length > 0
+      }),
+    ).pipe(flock.withLock("credential-migration", global.data), Effect.orDie)
+    if (migrated) yield* Database.checkpointWal(db)
     const stored = (row: typeof CredentialTable.$inferSelect) => {
       if (!row.integration_id) return
       return new Info({

@@ -1,5 +1,8 @@
 import { expect, test } from "bun:test"
-import { cliChannel, desktopChannel, verifyCliChannel } from "./cli-channel"
+import { mkdtemp, rm, writeFile } from "node:fs/promises"
+import { tmpdir } from "node:os"
+import { join } from "node:path"
+import { cliChannel, desktopChannel, verifyBundledCli, verifyCliChannel } from "./cli-channel"
 
 const channels = [
   { desktop: "dev", expected: "dev" },
@@ -41,3 +44,17 @@ test.each(mismatches)(
     expect(() => verifyCliChannel({ desktop, version })).toThrow(`Build the CLI with OCNANO_CHANNEL=${expected}`)
   },
 )
+
+test("a release desktop requires the CLI version built by the same run", async () => {
+  const root = await mkdtemp(join(tmpdir(), "ocnano-cli-version-"))
+  try {
+    const versionFile = join(root, "ocnano-cli.version")
+    await writeFile(versionFile, "0.0.0-dev-17403\n")
+    await expect(verifyBundledCli({ desktop: "dev", versionFile, expectedVersion: "0.0.0-dev-17403" })).resolves.toBeUndefined()
+    await expect(verifyBundledCli({ desktop: "dev", versionFile, expectedVersion: "0.0.0-dev-17404" })).rejects.toThrow(
+      "Expected bundled CLI version 0.0.0-dev-17404, received 0.0.0-dev-17403",
+    )
+  } finally {
+    await rm(root, { recursive: true, force: true })
+  }
+})

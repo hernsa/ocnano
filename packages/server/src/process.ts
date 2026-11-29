@@ -16,7 +16,7 @@ import { NetAddress } from "effect/net"
 import { createServer } from "node:http"
 import { ServerAuth } from "./auth"
 import { isAllowedCorsOrigin } from "./cors"
-import { authorizedRequest, unauthorizedResponse } from "./middleware/authorization"
+import { makeAuthorizationCheck } from "./middleware/authorization"
 import { withoutParentSpan } from "./request-tracing"
 import { RequestSite } from "./request-site"
 import { createRoutes } from "./routes"
@@ -188,6 +188,7 @@ function dispatch(
   tmp: string,
 ): App {
   const auth = ServerAuth.Config.of({ password: Option.some(password), username: "ocnano" })
+  const check = makeAuthorizationCheck(auth)
   return Effect.gen(function* () {
     const request = yield* HttpServerRequest.HttpServerRequest
     const url = new URL(request.url, "http://localhost")
@@ -195,16 +196,17 @@ function dispatch(
     const app = yield* Ref.get(application)
     const ready = state.type === "ready" && Option.isSome(app)
     if (request.method === "GET" && url.pathname === "/api/info" && !ready) {
-      if (!(yield* authorizedRequest(request, auth))) return unauthorizedResponse(request)
-      return yield* infoResponse(status, version, urls, tmp)
+      const rejection = yield* check(request, url.pathname)
+      return rejection ?? (yield* infoResponse(status, version, urls, tmp))
     }
     if (
       !isPairingConnectURL(url) &&
       (!ready ||
-        (!hasPtyConnectTicketURL(url) && !hasPersistentPtyConnectTicketURL(url) && !hasMcpClientTicketURL(url))) &&
-      !(yield* authorizedRequest(request, auth))
-    )
-      return unauthorizedResponse(request)
+        (!hasPtyConnectTicketURL(url) && !hasPersistentPtyConnectTicketURL(url) && !hasMcpClientTicketURL(url)))
+    ) {
+      const rejection = yield* check(request, url.pathname)
+      if (rejection) return rejection
+    }
     if (ready) return yield* app.value
     return unavailable(state)
   })

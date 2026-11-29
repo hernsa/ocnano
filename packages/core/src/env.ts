@@ -45,10 +45,5 @@ export function inheritedEnv(source: NodeJS.ProcessEnv = process.env): Record<st
     const value = source[name]
     if (value !== undefined) env[name] = value
   }
-  // The application's own variables describe the server to its children and carry no
-  // secret of the user.
-  for (const [name, value] of Object.entries(source)) {
-    if (name.startsWith("OCNANO_") && value !== undefined) env[name] = value
-  }
   return env
 }

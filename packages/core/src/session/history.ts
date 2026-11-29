@@ -1,4 +1,4 @@
-import { and, asc, desc, eq, gte, inArray, lt, or, sql } from "drizzle-orm"
+import { and, asc, desc, eq, gt, gte, inArray, lt, or, sql } from "drizzle-orm"
 import { Message } from "@ocnano/ai/effect"
 import { Effect, Option, Schema } from "effect"
 import type { Model } from "@ocnano/schema/model"
@@ -280,6 +280,28 @@ export const load = Effect.fn("SessionHistory.load")(function* (
   boundary: Boundary,
 ) {
   return (yield* messageEntries(db, sessionID, boundary)).map((entry) => entry.message)
+})
+
+/** User messages eligible for native compaction to retain verbatim, across any earlier native checkpoint. */
+export const usersAfterLocalCompaction = Effect.fn("SessionHistory.usersAfterLocalCompaction")(function* (
+  db: DatabaseService,
+  sessionID: SessionSchema.ID,
+) {
+  const compaction = yield* latestCompaction(db, sessionID, "local")
+  const rows = yield* db
+    .select()
+    .from(SessionMessageTable)
+    .where(
+      and(
+        eq(SessionMessageTable.session_id, sessionID),
+        eq(SessionMessageTable.type, "user"),
+        compaction ? gt(SessionMessageTable.seq, compaction.seq) : undefined,
+      ),
+    )
+    .orderBy(asc(SessionMessageTable.seq))
+    .all()
+    .pipe(Effect.orDie)
+  return yield* decodeMessageRows(db, rows)
 })
 
 export const entriesForRunner = Effect.fn("SessionHistory.entriesForRunner")(function* (

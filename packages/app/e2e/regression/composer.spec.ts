@@ -1175,7 +1175,7 @@ test("shows the dropzone and attaches a dropped file", async ({ page }) => {
     .toEqual([
       {
         path: expect.stringMatching(/\/uploads\/[0-9a-f-]{36}\/dropzone\.txt$/),
-        directory: "C:/OC Nano/ComposerDraft",
+        directory: "/tmp/ocnano",
         body: "Dropzone fixture",
       },
     ])

@@ -3,7 +3,7 @@ import { readFile } from "node:fs/promises"
 import { createRequire } from "node:module"
 import { defineConfig, type Plugin, type UserConfig } from "vite"
 import solid from "vite-plugin-solid"
-import { nodeExecArgv, nodeTarget, type NodeTarget, ocNanoAsset, photonWasmAsset } from "./src/node/target"
+import { nodeExecArgv, nodeTarget, type NodeTarget, photonWasmAsset } from "./src/node/target"
 import { verifySimulationGraph } from "./script/verify-artifact"
 
 const dir = import.meta.dirname
@@ -93,6 +93,17 @@ const nativeBinding = globalThis.__OCNANO_FFF_FFI ?? {
   wrapPointer: unavailable,
   freePointer: unavailable,
 }
+
+function ocNanoBindingPlugin(): Plugin {
+  return {
+    name: "ocnano:native-binding",
+    enforce: "pre",
+    load(id) {
+      if (!/[/\\]native[/\\]oc-nano-binding\.ts$/.test(id)) return
+      return "export default () => __ocLoadOcNano()"
+    },
+  }
+}
 const loadError = undefined
 ${code.slice(start)}`
       }
@@ -160,7 +171,7 @@ export const Error = sdk.Tool.Error
 `
   return `#!/usr/bin/env -S node ${nodeExecArgv.join(" ")}
 import __cjs_mod__ from "node:module"
-import { chmodSync as __ocChmod, existsSync as __ocExists, lstatSync as __ocLstat, mkdirSync as __ocMkdir, renameSync as __ocRename, rmSync as __ocRm, writeFileSync as __ocWrite } from "node:fs"
+import { chmodSync as __ocChmod, lstatSync as __ocLstat, mkdirSync as __ocMkdir, readFileSync as __ocRead, renameSync as __ocRename, rmSync as __ocRm, writeFileSync as __ocWrite } from "node:fs"
 import { tmpdir as __ocTmpdir } from "node:os"
 import __ocPath from "node:path"
 import { getAssetKeys as __ocAssetKeys, getRawAsset as __ocRawAsset, isSea as __ocIsSea } from "node:sea"
@@ -198,37 +209,55 @@ __cjs_mod__.registerHooks({
 })
 const __ocUid = typeof process.getuid === "function" ? process.getuid() : undefined
 const __ocCacheRoot = __ocPath.join(__ocTmpdir(), \`ocnano-node-\${__ocUid ?? "user"}\`)
-if (__ocIsSea()) {
+function __ocPrivateDir(dir) {
   try {
-    __ocMkdir(__ocCacheRoot, { mode: 0o700 })
-  } catch (__ocError) {
-    if (!__ocExists(__ocCacheRoot)) throw __ocError
+    __ocMkdir(dir, { mode: 0o700 })
+  } catch (error) {
+    if (error.code !== "EEXIST") throw error
   }
-  const __ocCacheInfo = __ocLstat(__ocCacheRoot)
-  if (!__ocCacheInfo.isDirectory() || __ocCacheInfo.isSymbolicLink()) throw new Error("Unsafe Node asset cache path")
-  if (__ocUid !== undefined && __ocCacheInfo.uid !== __ocUid) throw new Error("Node asset cache is owned by another user")
-  if (__ocUid !== undefined) __ocChmod(__ocCacheRoot, 0o700)
+  const info = __ocLstat(dir)
+  if (!info.isDirectory() || (__ocUid !== undefined && (info.uid !== __ocUid || (info.mode & 0o022) !== 0)))
+    throw new Error("Unsafe Node asset cache directory: " + dir)
+}
+function __ocVerifiedFile(file, asset) {
+  const info = __ocLstat(file, { throwIfNoEntry: false })
+  if (!info) return false
+  if (!info.isFile() || (__ocUid !== undefined && (info.uid !== __ocUid || (info.mode & 0o022) !== 0)))
+    throw new Error("Unsafe Node asset cache file: " + file)
+  return info.size === asset.length && __ocRead(file).equals(asset)
 }
 const __ocAssetRoot = __ocIsSea()
   ? __ocPath.join(__ocCacheRoot, ${JSON.stringify(`${input.assetHash}-${input.target.platform}-${input.target.arch}`)})
   : __ocFileURLToPath(new URL("./assets/", import.meta.url))
 const __ocPersistentPty = ${JSON.stringify(ocnanoPtyAsset)}
 if (__ocIsSea()) {
+  __ocPrivateDir(__ocCacheRoot)
+  __ocPrivateDir(__ocAssetRoot)
   const __ocPtySpawnHelper = ${JSON.stringify(nodePtySpawnHelper)}
   for (const __ocKey of __ocAssetKeys()) {
     if (__ocKey === ${JSON.stringify(appArchiveAsset)}) continue
-    const __ocTarget = __ocPath.join(__ocAssetRoot, __ocKey)
-    if (__ocExists(__ocTarget)) continue
-    __ocMkdir(__ocPath.dirname(__ocTarget), { recursive: true })
+    const segments = __ocKey.split("/")
+    const file = segments.pop()
+    let directory = __ocAssetRoot
+    for (const segment of segments) {
+      directory = __ocPath.join(directory, segment)
+      __ocPrivateDir(directory)
+    }
+    const __ocTarget = __ocPath.join(directory, file)
+    const asset = Buffer.from(__ocRawAsset(__ocKey))
+    const mode = (__ocKey === __ocPtySpawnHelper || __ocKey === __ocPersistentPty) ? 0o700 : 0o600
+    if (__ocVerifiedFile(__ocTarget, asset)) {
+      if (__ocUid !== undefined && mode === 0o700) __ocChmod(__ocTarget, mode)
+      continue
+    }
     const __ocTemporary = \`${"${__ocTarget}"}.${"${process.pid}"}.${"${crypto.randomUUID()}"}.tmp\`
-    __ocWrite(__ocTemporary, new Uint8Array(__ocRawAsset(__ocKey)))
-    if ((__ocKey === __ocPtySpawnHelper || __ocKey === __ocPersistentPty) && process.platform !== "win32")
-      __ocChmod(__ocTemporary, 0o755)
     try {
+      __ocWrite(__ocTemporary, asset, { flag: "wx", mode })
       __ocRename(__ocTemporary, __ocTarget)
     } catch (__ocError) {
+      if (!__ocVerifiedFile(__ocTarget, asset)) throw __ocError
+    } finally {
       __ocRm(__ocTemporary, { force: true })
-      if (!__ocExists(__ocTarget)) throw __ocError
     }
   }
 }
@@ -239,10 +268,12 @@ process.env.OCNANO_PARCEL_WATCHER_PATH = __ocPath.join(__ocAssetRoot, ${JSON.str
 process.env.OCNANO_PHOTON_WASM_PATH = __ocPath.join(__ocAssetRoot, ${JSON.stringify(photonWasmAsset)})
 process.env.FFF_BINARY_PATH = __ocPath.join(__ocAssetRoot, ${JSON.stringify(input.target.fffAsset)})
 process.env.OCNANO_FFF_FFI_PATH = __ocPath.join(__ocAssetRoot, ${JSON.stringify(input.target.fffFfiAsset)})
-try {
-  const __ocNanoPath = __ocPath.join(__ocAssetRoot, ${JSON.stringify(ocNanoAsset)})
-  if (__ocExists(__ocNanoPath)) process.env.OCNANO_OC_NANO_PATH = __ocNanoPath
-} catch {}
+const __ocNanoAsset = ${JSON.stringify(input.target.ocNanoAsset)}
+function __ocLoadOcNano() {
+  if (!__ocNanoAsset || (__ocIsSea() && !__ocAssetKeys().includes(__ocNanoAsset))) return undefined
+  const file = __ocPath.join(__ocAssetRoot, __ocNanoAsset)
+  return __ocLstat(file, { throwIfNoEntry: false })?.isFile() ? require(file) : undefined
+}
 if (__ocPersistentPty && !process.env.OCNANO_PTY_BIN) process.env.OCNANO_PTY_BIN = __ocPath.join(__ocAssetRoot, __ocPersistentPty)
 try {
   globalThis.__OCNANO_FFF_FFI = require(process.env.OCNANO_FFF_FFI_PATH)
@@ -268,6 +299,7 @@ export function mainConfig(input: NodeBuildInput): UserConfig {
       rawTextPlugin(input.modelsSnapshot),
       runtimeRequirePlugin(),
       fffNodePlugin(),
+      ocNanoBindingPlugin(),
       simulationGraphPlugin(),
       solid({
         solid: {

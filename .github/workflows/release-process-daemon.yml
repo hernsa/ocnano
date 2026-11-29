@@ -301,8 +301,7 @@ jobs:
         if: startsWith(github.ref, 'refs/tags/process-daemon-v')
         with:
           subject-checksums: packages/process-daemon/dist/SHA256SUMS
-      # The monorepo's Latest release drives OC Nano's own update paths, so this release must never become
-      # Latest. It is drafted first because immutable releases lock assets once published.
+      # The process daemon does not replace the desktop release in GitHub's Latest slot.
       - name: Publish release
         if: startsWith(github.ref, 'refs/tags/process-daemon-v')
         env:
@@ -312,11 +311,11 @@ jobs:
           gh release view "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1 ||
             gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --draft --verify-tag --latest=false \
               --title "process-daemon v$version" \
-              --notes "opencode-pty $version (protocol $PROTOCOL_VERSION) from packages/process-daemon, published to npm as @opencode/pty@$version."
+              --notes "opencode-pty $version (protocol $PROTOCOL_VERSION) from packages/process-daemon."
           gh release upload "$GITHUB_REF_NAME" dist/*.tar.gz dist/SHA256SUMS dist/release-manifest.json --clobber --repo "$GITHUB_REPOSITORY"
           gh release edit "$GITHUB_REF_NAME" --draft=false --latest=false --repo "$GITHUB_REPOSITORY"
       - name: Publish npm packages
-        if: startsWith(github.ref, 'refs/tags/process-daemon-v')
+        if: github.repository == 'anomalyco/opencode' && startsWith(github.ref, 'refs/tags/process-daemon-v')
         run: |
           version="${GITHUB_REF_NAME#process-daemon-v}"
           for package in dist/npm/opencode-pty-*; do

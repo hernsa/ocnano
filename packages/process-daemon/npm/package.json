@@ -17,7 +17,7 @@
     "./package.json": "./package.json"
   },
   "bin": {
-    "opencode-pty": "./bin/opencode-pty.js"
+    "opencode-pty": "./bin/ocnano-pty.js"
   },
   "files": [
     "bin",

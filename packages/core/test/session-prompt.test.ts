@@ -1,4 +1,5 @@
 import { describe, expect } from "bun:test"
+import { utimes } from "node:fs/promises"
 import type { FileSystem } from "@ocnano/core/filesystem"
 import { DateTime, Effect, Fiber, Layer, LayerMap, Schema, Stream } from "effect"
 import path from "path"
@@ -487,6 +488,29 @@ describe("Session.prompt", () => {
           .toString("utf8")
           .replace(/\r$/, ""),
       ).toBe('import { describe, expect } from "bun:test"')
+    }),
+  )
+
+  it.effect("reads current bytes when an attachment is replaced with the same size and timestamp", () =>
+    Effect.gen(function* () {
+      yield* setup
+      const session = yield* Session.Service
+      const directory = yield* tmpdirScoped()
+      const file = path.join(directory.path, "same.txt")
+      const stamp = new Date("2026-01-01T00:00:00Z")
+      for (const body of ["first", "later"]) {
+        yield* Effect.promise(async () => {
+          await Bun.write(file, body)
+          await utimes(file, stamp, stamp)
+        })
+        const message = yield* session.prompt({
+          sessionID,
+          text: "Read file",
+          files: [{ uri: pathToFileURL(file).href }],
+          resume: false,
+        })
+        expect(Buffer.from(message.payload.files![0]!.data, "base64").toString()).toBe(body)
+      }
     }),
   )
 

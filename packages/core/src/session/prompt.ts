@@ -6,13 +6,12 @@ import { SessionInbox } from "@ocnano/schema/session-inbox"
 import type { Session } from "@ocnano/schema/session"
 import type { SessionMessage } from "@ocnano/schema/session-message"
 import { FSUtil } from "@ocnano/util/fs-util"
-import { Effect, Option, Result, Schema } from "effect"
+import { Effect, Option, Schema } from "effect"
 import path from "path"
 import { fileURLToPath } from "url"
 import { Database } from "../database/database.js"
 import { Image } from "../image.js"
 import { Mime } from "../mime.js"
-import { OcNano } from "../native/oc-nano.js"
 import { Plugin } from "../plugin/service.js"
 import { PluginHooks } from "../plugin/hooks.js"
 import { Skill } from "../skill.js"
@@ -53,9 +52,8 @@ export const prepare = Effect.fn("SessionPrompt.prepare")(function* (request: {
     delivery: request.input.delivery ?? "steer",
   })
   const input = event.prompt
-  const conversation = conversationHandle(request.session.id)
   const files = input.files
-    ? yield* Effect.forEach(input.files, (file) => materializeAttachment(file, conversation), { concurrency: 8 })
+    ? yield* Effect.forEach(input.files, (file) => materializeAttachment(file), { concurrency: 2 })
     : undefined
   const requested = input.skills
   const selected = yield* Effect.gen(function* () {
@@ -92,10 +90,7 @@ export const prepare = Effect.fn("SessionPrompt.prepare")(function* (request: {
   } satisfies SessionInbox.Item
 })
 
-const materializeAttachment = Effect.fn("SessionPrompt.materializeAttachment")(function* (
-  input: PromptInput.FileAttachment,
-  conversation: number,
-) {
+const materializeAttachment = Effect.fn("SessionPrompt.materializeAttachment")(function* (input: PromptInput.FileAttachment) {
   // Stored blob bytes were normalized when first admitted, so a `media:` ref re-admits them unchanged.
   const ref = Schema.decodeUnknownOption(SessionStored.Ref)(input.uri)
   if (Option.isSome(ref)) {
@@ -119,7 +114,7 @@ const materializeAttachment = Effect.fn("SessionPrompt.materializeAttachment")(f
         name: undefined,
         mime: undefined,
       }
-    : yield* readFileAttachment(input.uri, conversation)
+    : yield* readFileAttachment(input.uri)
   if (resolved.bytes.byteLength > MAX_ATTACHMENT_BYTES)
     return yield* new AttachmentError({
       uri: label,
@@ -129,13 +124,7 @@ const materializeAttachment = Effect.fn("SessionPrompt.materializeAttachment")(f
   const mime = resolved.mime ?? Mime.detect(resolved.bytes)
   const content =
     mime === "text/plain" && resolved.start !== undefined
-      ? Buffer.from(
-          Buffer.from(resolved.bytes.buffer, resolved.bytes.byteOffset, resolved.bytes.byteLength)
-            .toString("utf8")
-            .split("\n")
-            .slice(resolved.start - 1, resolved.end)
-            .join("\n"),
-        )
+      ? attachmentLines(resolved.bytes, resolved.start, resolved.end)
       : resolved.bytes
   const normalized = yield* normalizeImageAttachment(input, encodeBase64(content), mime)
   return FileAttachment.create({
@@ -172,10 +161,7 @@ const readBlobAttachment = Effect.fn("SessionPrompt.readBlobAttachment")(functio
   return blob
 })
 
-const readFileAttachment = Effect.fn("SessionPrompt.readFileAttachment")(function* (
-  uri: string,
-  conversation: number,
-) {
+const readFileAttachment = Effect.fn("SessionPrompt.readFileAttachment")(function* (uri: string) {
   const fs = yield* FSUtil.Service
   const url = yield* Effect.try({
     try: () => new URL(uri),
@@ -221,22 +207,13 @@ const readFileAttachment = Effect.fn("SessionPrompt.readFileAttachment")(functio
       uri,
       message: `Attachment exceeds the ${MAX_ATTACHMENT_BYTES} byte limit: ${uri}`,
     })
-  // Use size + mtime as the cache stamp: cheap to compute (no content hash),
-  // and changes whenever the file is rewritten. Check the native cache before
-  // reading the file so cache hits avoid a disk read entirely.
-  const stamp = `${info.size}:${Option.match(info.mtime, { onSome: (mtime) => mtime.getTime(), onNone: () => 0 })}`
-  const id = attachmentId(target, undefined, undefined, stamp)
-  const cached = nativeCall(() => OcNano.getAttachment(id))
-  if (cached)
-    return { bytes: cached, source: { type: "uri" as const, uri }, start, end, name: path.basename(target), mime: undefined }
   const bytes = yield* fs
     .readFile(target)
     .pipe(Effect.mapError(() => new AttachmentError({ uri, message: `Unable to read attachment: ${uri}` })))
-  keepAttachment(conversation, id, bytes)
   return { bytes, source: { type: "uri" as const, uri }, start, end, name: path.basename(target), mime: undefined }
 })
 
-const MAX_ATTACHMENT_BYTES = 8 * 1024 * 1024
+const MAX_ATTACHMENT_BYTES = 20 * 1024 * 1024
 
 // A data URL is the whole file; errors and logs must name the attachment, not echo its bytes.
 function attachmentLabel(input: PromptInput.FileAttachment) {
@@ -252,11 +229,14 @@ function decodeDataURL(uri: string, label: string) {
       const payload = uri.slice(comma + 1)
       if (!metadata.split(";").some((part) => part.toLowerCase() === "base64"))
         return Buffer.from(decodeURIComponent(payload))
+      const padding = payload.endsWith("==") ? 2 : payload.endsWith("=") ? 1 : 0
+      if (Math.floor(payload.length * 3 / 4) - padding > MAX_ATTACHMENT_BYTES)
+        throw new AttachmentError({ uri: label, message: `Attachment exceeds the ${MAX_ATTACHMENT_BYTES} byte limit: ${label}` })
       const bytes = Buffer.from(payload, "base64")
       if (bytes.toString("base64") !== payload) throw new Error("Non-canonical base64")
       return bytes
     },
-    catch: () => new AttachmentError({ uri: label, message: `Invalid attachment data URL: ${label}` }),
+    catch: (error) => error instanceof AttachmentError ? error : new AttachmentError({ uri: label, message: `Invalid attachment data URL: ${label}` }),
   })
 }
 
@@ -266,34 +246,27 @@ function positiveInt(value: string | null) {
   return Number.isInteger(parsed) && parsed > 0 ? parsed : undefined
 }
 
-/**
- * A stable id for one set of attachment bytes. The URI and the range it covers
- * name the attachment, and `stamp` tells one revision of a file from another.
- */
-function attachmentId(uri: string, start: number | undefined, end: number | undefined, stamp: string) {
-  return `${uri}|${start ?? ""}|${end ?? ""}|${stamp}`
-}
-
-/** A stable handle for the native attachment API. */
-function conversationHandle(sessionID: string) {
-  let hash = 0
-  for (let index = 0; index < sessionID.length; index++)
-    hash = (Math.imul(hash, 31) + sessionID.charCodeAt(index)) | 0
-  return hash >>> 0
-}
-
-/** Rust owns the bounded LRU and byte accounting; JavaScript retains no cache index. */
-function keepAttachment(conversation: number, id: string, bytes: Uint8Array) {
-  if (!OcNano.available()) return
-  nativeCall(() => OcNano.putAttachment(conversation, id, bytes))
-}
-
-/**
- * A native call that never changes what the caller does: a missing addon or a
- * native failure yields no result and the plain TypeScript path continues.
- */
-function nativeCall<A>(run: () => A) {
-  return Result.try(run).pipe(Result.getOrUndefined)
+/** Only decode the selected UTF-8 lines. Large files can contain millions of short lines. */
+function attachmentLines(bytes: Uint8Array, start: number, end?: number) {
+  const buffer = Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength)
+  let offset = 0
+  for (let line = 1; line < start; line++) {
+    const next = buffer.indexOf(10, offset)
+    if (next < 0) return Buffer.alloc(0)
+    offset = next + 1
+  }
+  let limit = buffer.length
+  if (end !== undefined) {
+    if (end < start) return Buffer.alloc(0)
+    let cursor = offset
+    for (let line = start; line <= end; line++) {
+      const next = buffer.indexOf(10, cursor)
+      if (next < 0) break
+      if (line === end) limit = next
+      cursor = next + 1
+    }
+  }
+  return Buffer.from(buffer.toString("utf8", offset, limit))
 }
 
 /** Base64 of the bytes without copying them again: they already sit in a buffer. */

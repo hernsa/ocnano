@@ -484,8 +484,10 @@ for (const grouped of [true, false]) {
   test(`restores a ${grouped ? "grouped" : "separate"} timeline after inactive updates and a resize`, async ({
     page,
   }) => {
+    const thirdID = "ses_timeline_cache_third"
+    const sessionIDs = [fixture.sourceID, fixture.targetID, ...(grouped ? [thirdID] : [])]
     const history: Record<string, SessionMessageInfo[]> = Object.fromEntries(
-      [fixture.sourceID, fixture.targetID].map((id) => [
+      sessionIDs.map((id) => [
         id,
         [
           { id: `msg_user_${id}`, type: "user", text: `Prompt for ${id}`, time: { created: 1 } },
@@ -517,8 +519,14 @@ for (const grouped of [true, false]) {
 
     const mock = await openTabs(
       page,
-      { pageMessages: (id) => ({ items: history[id] ?? [] }) },
       {
+        pageMessages: (id) => ({ items: history[id] ?? [] }),
+        sessions: grouped
+          ? [...fixture.sessions, { ...fixture.sessions[1], id: thirdID, slug: "third", title: "Third timeline" }]
+          : fixture.sessions,
+      },
+      {
+        tabs: sessionIDs,
         settings: {
           general: {
             timelineDetail: {
@@ -591,6 +599,18 @@ for (const grouped of [true, false]) {
           ),
       )
       .toBe(true)
+    if (grouped) {
+      // The two most recent views are warm. A third selection evicts the old DOM, while disclosure settings survive.
+      await tab(page, fixture.targetID).click()
+      await expect(page.getByText(`Answer for ${fixture.targetID}`, { exact: true })).toBeVisible()
+      await tab(page, thirdID).click()
+      await expect(page.getByText(`Answer for ${thirdID}`, { exact: true })).toBeVisible()
+      await tab(page, fixture.sourceID).click()
+      await expect(page.getByText("Updated while inactive", { exact: true })).toBeVisible()
+      expect(await original!.evaluate((element) => element.isConnected)).toBe(false)
+      await expect(trigger).toHaveAttribute("aria-expanded", "true")
+      await expect(shell.locator('[data-slot="bash-result"]')).toHaveText(`Output for ${fixture.sourceID}`)
+    }
     await trigger.click()
     await expect(trigger).toHaveAttribute("aria-expanded", "false")
   })

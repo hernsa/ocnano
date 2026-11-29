@@ -3,6 +3,8 @@ import { Schema } from "effect"
 import { HttpApiEndpoint, HttpApiGroup, HttpApiSchema, OpenApi } from "effect/http-api"
 import { ConflictError, InvalidRequestError } from "../errors.js"
 
+export const CREDENTIAL_EXPORT_PATH = "/api/credential/export"
+
 export const CredentialGroup = HttpApiGroup.make("server.credential")
   .add(
     HttpApiEndpoint.get("credential.list", "/api/credential", {
@@ -17,7 +19,7 @@ export const CredentialGroup = HttpApiGroup.make("server.credential")
     ),
   )
   .add(
-    HttpApiEndpoint.get("credential.export", "/api/credential/export", {
+    HttpApiEndpoint.get("credential.export", CREDENTIAL_EXPORT_PATH, {
       success: Schema.Struct({ data: Schema.Array(Credential.Entry) }),
     }).annotateMerge(
       OpenApi.annotations({

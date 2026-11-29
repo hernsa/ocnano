@@ -1,9 +1,10 @@
-import { afterAll, describe, expect } from "bun:test"
+import { afterAll, describe, expect, test } from "bun:test"
 import { eq, sql } from "drizzle-orm"
 import { Effect } from "effect"
 import path from "node:path"
 import { readFile, rm, writeFile } from "node:fs/promises"
 import { randomBytes } from "node:crypto"
+import { execFileSync } from "node:child_process"
 import { Bus } from "@ocnano/core/bus"
 import { Credential } from "@ocnano/core/credential"
 import { CredentialTable } from "@ocnano/core/credential/sql"
@@ -347,4 +348,90 @@ describe("Credential with a key already on disk", () => {
       expect(Buffer.from(after).equals(Buffer.from(before))).toBe(true)
     }),
   )
+})
+
+test("refuses to replace a missing key when encrypted credentials already exist", async () => {
+  await using directory = await tmpdir()
+  const layer = LayerNode.compile(Credential.node, {
+    replacements: [
+      Global.node.replace(Global.layerWith({ data: directory.path })),
+      Database.node.replace(Database.configured({ path: "credentials.sqlite" })),
+    ],
+  })
+  await Effect.runPromise(
+    Credential.Service.use((credentials) =>
+      credentials.create({ integrationID: Integration.ID.make("example"), value: { type: "key", key: "secret" } }),
+    ).pipe(Effect.provide(layer)),
+  )
+  const keyPath = path.join(directory.path, "credential.key")
+  await rm(keyPath)
+  await expect(Effect.runPromise(Credential.Service.pipe(Effect.provide(layer)))).rejects.toThrow(
+    "Credential key is missing for encrypted credentials",
+  )
+  await expect(readFile(keyPath)).rejects.toMatchObject({ code: "ENOENT" })
+})
+
+test("encrypts legacy database rows and protects the existing key without replacing it", async () => {
+  await using directory = await tmpdir()
+  const keyPath = path.join(directory.path, "credential.key")
+  const legacyPath = path.join(directory.path, "auth.json")
+  const legacyBackup = JSON.stringify({ anthropic: { type: "api", key: "legacy-file-secret" } })
+  await writeFile(legacyPath, legacyBackup, { mode: 0o600 })
+  const key = randomBytes(32)
+  await writeFile(keyPath, key, { mode: 0o600 })
+  const windows = process.platform === "win32"
+  const windowsRoot = process.env.SystemRoot ?? ""
+  if (windows) execFileSync(path.join(windowsRoot, "System32", "icacls.exe"), [keyPath, "/grant", "*S-1-1-0:(R)"])
+  const options = {
+    replacements: [
+      Global.node.replace(Global.layerWith({ data: directory.path })),
+      Database.node.replace(Database.configured({ path: "credentials.sqlite" })),
+    ],
+  }
+  const layer = LayerNode.compile(LayerNode.group([Credential.node, Database.node]), options)
+  const database = LayerNode.compile(Database.node, options)
+  const legacy = { type: "key", key: "legacy-secret", configuration: { resourceName: "legacy-configuration" } }
+  const id = Credential.ID.make("cred_legacy_at_rest")
+  await Effect.runPromise(
+    Database.Service.use(({ db }) => db.run(sql`
+      INSERT INTO credential (id, integration_id, label, value, active, time_created, time_updated)
+      VALUES (${id}, 'example', 'Backup', ${JSON.stringify(legacy)}, 1, 100, 200)
+    `)).pipe(Effect.provide(database)),
+  )
+  await Effect.runPromise(
+    Effect.gen(function* () {
+      const credentials = yield* Credential.Service
+      const { db } = yield* Database.Service
+      expect(yield* credentials.get(id)).toMatchObject({
+        label: "Backup",
+        value: { type: "key", key: legacy.key, metadata: legacy.configuration },
+      })
+      const row = yield* db.select().from(CredentialTable).where(eq(CredentialTable.id, id)).get()
+      expect(row).toMatchObject({ active: true, time_created: 100, time_updated: 200 })
+      expect(String(row?.value)).toStartWith("ocnano-enc-v1:")
+      const rows = yield* db.select({ value: CredentialTable.value }).from(CredentialTable).all()
+      expect(rows).toHaveLength(2)
+      expect(rows.every((row) => String(row.value).startsWith("ocnano-enc-v1:"))).toBe(true)
+    }).pipe(Effect.provide(layer)),
+  )
+  expect(await readFile(keyPath)).toEqual(key)
+  expect(await readFile(legacyPath, "utf8")).toBe(legacyBackup)
+  const storedDatabase = await readFile(path.join(directory.path, "credentials.sqlite"))
+  expect(storedDatabase.includes(legacy.key)).toBe(false)
+  expect(storedDatabase.includes("legacy-file-secret")).toBe(false)
+  if (windows) {
+    const acl = execFileSync(
+      path.join(windowsRoot, "System32", "WindowsPowerShell", "v1.0", "powershell.exe"),
+      [
+        "-NoProfile",
+        "-NonInteractive",
+        "-Command",
+        "[IO.FileInfo]::new($env:OCNANO_TEST_KEY_PATH).GetAccessControl().GetSecurityDescriptorSddlForm('Access')",
+      ],
+      { env: { SystemRoot: windowsRoot, OCNANO_TEST_KEY_PATH: keyPath }, encoding: "utf8" },
+    )
+    expect(acl).toContain("D:P")
+    expect(acl).toContain(";;;SY)")
+    expect(acl).not.toContain(";;;WD)")
+  }
 })

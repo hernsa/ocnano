@@ -2,7 +2,7 @@ export * as FileSystem from "./filesystem.js"
 
 import { makeLocationNode } from "@ocnano/util/effect/app-node"
 import path from "path"
-import { Context, Effect, Layer, type Option, type PlatformError, Schema, type Stream } from "effect"
+import { Context, Effect, Layer, Option, type PlatformError, Schema, type Stream } from "effect"
 import { FSUtil } from "@ocnano/util/fs-util"
 import { Location } from "./location.js"
 import { AbsolutePath, PositiveInt, RelativePath } from "./schema.js"
@@ -18,12 +18,7 @@ const resolveExistingAncestor = Effect.fnUntraced(function* (fs: FSUtil.Interfac
   let dir = path.dirname(target)
   for (;;) {
     const real = yield* fs.realPath(dir).pipe(
-      Effect.catchReason(
-        "PlatformError",
-        "NotFound",
-        () => Effect.succeed(undefined),
-        (_, error) => Effect.die(error),
-      ),
+      Effect.catchIf((error) => error.reason._tag === "NotFound", () => Effect.succeed(undefined)),
     )
     if (real !== undefined) return path.join(real, path.relative(dir, target))
     const parent = path.dirname(dir)
@@ -230,10 +225,33 @@ const baseLayer = Layer.effect(
           return yield* Effect.fail(new NotFoundError({ path: RelativePath.make(input.path) }))
         // The lexical check above does not see a symlink inside the location, so the real
         // path of the target is checked as well.
-        const resolved = yield* resolveExistingAncestor(fs, target)
-        if (resolved !== undefined && !FSUtil.contains(root, resolved))
-          return yield* Effect.fail(new NotFoundError({ path: RelativePath.make(input.path) }))
-        yield* fs.writeWithDirs(target, input.data).pipe(Effect.orDie)
+        const rejected = new NotFoundError({ path: RelativePath.make(input.path) })
+        const resolved = yield* resolveExistingAncestor(fs, target).pipe(Effect.mapError(() => rejected))
+        if (resolved === undefined || !FSUtil.contains(root, resolved)) return yield* rejected
+        yield* Effect.scoped(
+          Effect.gen(function* () {
+            yield* fs.ensureDir(path.dirname(resolved))
+            // Open without truncation. A missing destination must be created exclusively,
+            // so a dangling link cannot redirect creation into another directory.
+            const file = yield* fs.open(resolved, { flag: "r+" }).pipe(
+              Effect.catchIf((e) => e.reason._tag === "NotFound", () => fs.open(resolved, { flag: "wx+" })),
+            )
+            const real = yield* fs.realPath(resolved)
+            if (!FSUtil.contains(root, real)) return yield* rejected
+            const opened = yield* file.stat
+            const named = yield* fs.stat(real)
+            if (
+              opened.type !== "File" ||
+              opened.dev !== named.dev ||
+              Option.isNone(opened.ino) ||
+              Option.getOrUndefined(named.ino) !== opened.ino.value ||
+              Option.getOrUndefined(opened.nlink) !== 1n
+            )
+              return yield* rejected
+            yield* file.truncate(0)
+            yield* file.writeAll(input.data)
+          }),
+        ).pipe(Effect.mapError(() => rejected))
         return Write.make({ path: AbsolutePath.make(target) })
       }),
     })

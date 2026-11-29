@@ -6,7 +6,7 @@ import { getCurrentCli, resolveChannel } from "./utils"
 
 // Packages the built app (out/) for OCNANO_TARGET into dist/desktop at the repository root, unsigned:
 // macOS: the .app as a tarball. Windows: the unpacked app in app/, or with OCNANO_DESKTOP_APP, the NSIS
-// installer around that (signed) app. Linux: AppImage, deb and rpm. The release workflow signs afterwards.
+// installer around that app. Linux: AppImage, deb and rpm.
 const dir = path.resolve(import.meta.dir, "..")
 
 const out = path.resolve(dir, "../../dist/desktop")
@@ -32,20 +32,20 @@ await rm(out, { recursive: true, force: true })
 await mkdir(out, { recursive: true })
 
 if (app) {
-  // The installer uses the channel's icons; the rest of the app is already built and signed.
+  // The installer uses the channel's icons and includes the already packaged app.
   await $`bun ./script/copy-icons.ts ${resolveChannel()}`
-  await $`bunx electron-builder ${flags} --prepackaged ${app}`
+  await $`bun x --no-install electron-builder ${flags} --prepackaged ${app}`
   await cp(`dist/ocnano-desktop-win-${cli.cpu}.exe`, path.join(out, `ocnano-desktop-win-${cli.cpu}.exe`))
 }
 
 if (!app && os === "linux") {
-  await $`bunx electron-builder ${flags}`
+  await $`bun x --no-install electron-builder ${flags}`
   const files = (await readdir("dist")).filter((file) => /\.(AppImage|deb|rpm)$/.test(file))
   await Promise.all(files.map((file) => cp(path.join("dist", file), path.join(out, file))))
 }
 
 if (!app && os === "mac") {
-  await $`bunx electron-builder ${flags} --dir -c.mac.identity=null`
+  await $`bun x --no-install electron-builder ${flags} --dir -c.mac.identity=null`
   const parent = path.join("dist", cli.cpu === "arm64" ? "mac-arm64" : "mac")
   const bundles = (await readdir(parent)).filter((file) => file.endsWith(".app"))
 
@@ -55,16 +55,14 @@ if (!app && os === "mac") {
 }
 
 if (!app && os === "win") {
-  await $`bunx electron-builder ${flags} --dir`
+  await $`bun x --no-install electron-builder ${flags} --dir`
   const unpacked = path.join("dist", cli.cpu === "arm64" ? "win-arm64-unpacked" : "win-unpacked")
   await removeUpdateConfig(path.join(unpacked, "resources"))
   await cp(unpacked, path.join(out, "app"), { recursive: true })
 }
 
-// OcNano publishes no releases, so the bundle must not carry an update configuration:
-// electron-updater would read the feed from that file, and the only feed the upstream release
-// service offers answers with UPSTREAM OpenCode releases. A stale copy from an earlier build
-// is removed so the updater can never reach one.
+// This fork publishes manually installed releases. Remove any stale updater
+// configuration so an older bundle cannot use OpenCode's update feed.
 async function removeUpdateConfig(resources: string) {
   await rm(path.join(resources, "app-update.yml"), { force: true })
 }

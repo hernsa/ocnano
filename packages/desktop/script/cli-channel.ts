@@ -33,9 +33,15 @@ export function verifyCliChannel(input: { readonly desktop: Channel; readonly ve
   )
 }
 
-export async function verifyBundledCli(input: { readonly desktop: Channel; readonly versionFile: string }) {
-  const version = await readFile(input.versionFile, "utf8").catch(() => "")
-  if (!version.trim())
+export async function verifyBundledCli(input: {
+  readonly desktop: Channel
+  readonly versionFile: string
+  readonly expectedVersion?: string
+}) {
+  const version = (await readFile(input.versionFile, "utf8").catch(() => "")).trim()
+  if (!version)
     throw new Error(`The bundled CLI has no version file: ${input.versionFile}. Build the CLI before the desktop app.`)
   verifyCliChannel({ desktop: input.desktop, version })
+  if (input.expectedVersion && version !== input.expectedVersion)
+    throw new Error(`Expected bundled CLI version ${input.expectedVersion}, received ${version}`)
 }

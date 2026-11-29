@@ -1,11 +1,13 @@
-import { chmod, copyFile, mkdtemp, readdir, rm } from "node:fs/promises"
+import { chmod, copyFile, mkdtemp, rm } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { dirname, join } from "node:path"
 import { Option, Schema } from "effect"
 
 const CLI_VERSION = "dev"
 
-const Manifest = Schema.fromJsonString(Schema.Struct({ version: Schema.NonEmptyString }))
+const Manifest = Schema.fromJsonString(
+  Schema.Struct({ name: Schema.NonEmptyString, version: Schema.NonEmptyString }),
+)
 
 export type Channel = "dev" | "beta" | "prod"
 
@@ -22,37 +24,37 @@ export function resolveChannel(): Channel {
 export const CLI_BINARIES: Array<{ target: string; package: string; os: string; cpu: string }> = [
   {
     target: "darwin-arm64",
-    package: "@opencode/cli-darwin-arm64",
+    package: "@ocnano/cli-darwin-arm64",
     os: "darwin",
     cpu: "arm64",
   },
   {
     target: "darwin-x64",
-    package: "@opencode/cli-darwin-x64-baseline",
+    package: "@ocnano/cli-darwin-x64-baseline",
     os: "darwin",
     cpu: "x64",
   },
   {
     target: "windows-arm64",
-    package: "@opencode/cli-windows-arm64",
+    package: "@ocnano/cli-windows-arm64",
     os: "win32",
     cpu: "arm64",
   },
   {
     target: "windows-x64",
-    package: "@opencode/cli-windows-x64-baseline",
+    package: "@ocnano/cli-windows-x64-baseline",
     os: "win32",
     cpu: "x64",
   },
   {
     target: "linux-x64",
-    package: "@opencode/cli-linux-x64-baseline",
+    package: "@ocnano/cli-linux-x64-baseline",
     os: "linux",
     cpu: "x64",
   },
   {
     target: "linux-arm64",
-    package: "@opencode/cli-linux-arm64",
+    package: "@ocnano/cli-linux-arm64",
     os: "linux",
     cpu: "arm64",
   },
@@ -89,7 +91,7 @@ export async function downloadCliToResources(version = CLI_VERSION, dest = windo
   const directory = await mkdtemp(join(tmpdir(), "ocnano-cli-"))
 
   try {
-    await $`bun install --no-save --cwd ${directory} ${`${cli.package}@${version}`} ${`--os=${cli.os}`} ${`--cpu=${cli.cpu}`}`
+    await $`bun install --ignore-scripts --no-save --cwd ${directory} ${`${cli.package}@${version}`} ${`--os=${cli.os}`} ${`--cpu=${cli.cpu}`}`
     await copyCliToResources(join(directory, "node_modules", cli.package), dest)
   } finally {
     await rm(directory, { recursive: true, force: true })
@@ -103,43 +105,19 @@ export async function copyBuiltCliToResources(root: string, dest = windowsify("r
   await copyCliToResources(join(root, packageDirectory(cli.package)), dest)
 }
 
-// The published CLI packages keep their upstream scope, while the local build writes the
-// directory without one. Drop whichever scope the name carries so both resolve.
+// The local CLI build writes the package directory without its npm scope.
 export function packageDirectory(name: string) {
   return name.replace(/^@[^/]+\//, "")
 }
 
-// The package directory is an npm package: its package.json version is the string the executable
-// prints for --version. Writing it next to the executable spares the desktop a ~400 ms spawn of the
-// 200 MB binary on first launch.
-/**
- * The executable inside a CLI package. The published packages keep their
- * upstream scope and ship the upstream executable name, while a locally built
- * OC Nano CLI ships its own. Take whichever the package actually carries.
- */
-async function cliExecutable(pkg: string, os: string) {
-  const dir = join(pkg, "bin")
-  const suffix = os === "win32" ? ".exe" : ""
-  const entries = await readdir(dir).catch(() => [] as string[])
-  const candidates = entries.filter((entry) => entry.endsWith(suffix))
-  const name =
-    candidates.find((entry) => entry === `ocnano${suffix}`) ??
-    candidates.find((entry) => entry === `opencode${suffix}`) ??
-    candidates[0]
-  if (!name) throw new Error(`Bundled CLI package has no executable: ${pkg}`)
-  return join(dir, name)
-}
-
 async function copyCliToResources(pkg: string, dest: string) {
   const cli = getCurrentCli()
-  await copyFile(await cliExecutable(pkg, cli.os), dest)
-  await prepareCli(dest)
-
   const manifest = Option.getOrUndefined(
     Schema.decodeUnknownOption(Manifest)(await Bun.file(join(pkg, "package.json")).text()),
   )
-
-  if (!manifest) throw new Error(`Bundled CLI package has no version: ${pkg}`)
+  if (manifest?.name !== cli.package) throw new Error(`Expected bundled CLI package ${cli.package}: ${pkg}`)
+  await copyFile(join(pkg, "bin", cli.os === "win32" ? "ocnano.exe" : "ocnano"), dest)
+  await prepareCli(dest)
   await Bun.write(versionFile(dest), manifest.version)
 }
 

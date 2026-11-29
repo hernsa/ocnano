@@ -176,7 +176,8 @@ export function createTimelineCache(
         }
       }, owner),
     {
-      maxEntries: 16,
+      // Keep the current view and the most recently visited view mounted. Older views restore their layout on demand.
+      maxEntries: 2,
       dispose: (entry, key) => {
         entry.dispose()
 

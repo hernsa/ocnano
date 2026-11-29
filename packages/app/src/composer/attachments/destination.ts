@@ -3,7 +3,6 @@ import { useServer } from "@/runtime/server/current"
 import { useServerSDK } from "@/runtime/server/client"
 import { authTokenFromCredentials } from "@/runtime/server/api"
 import { uuid } from "@ocnano/util/uuid"
-import { useWorkspaceLocation } from "@/workspaces/location"
 import type { ComposerControls } from "../adapter"
 
 // Where a prompt is headed: the model that reads it and the server that runs its tools.
@@ -19,7 +18,6 @@ export type AttachmentDestination = {
 export function useAttachmentDestination(controls: Accessor<ComposerControls>) {
   const server = useServer()
   const sdk = useServerSDK()
-  const location = useWorkspaceLocation()
 
   return (): AttachmentDestination => ({
     input: controls().model.selection.current()?.capabilities.input ?? { image: false, pdf: false },
@@ -29,8 +27,8 @@ export function useAttachmentDestination(controls: Accessor<ComposerControls>) {
       // One directory per upload keeps the original filename without collisions; the server
       // normalizes the separators and returns the resolved path.
       const url = new URL("/api/experimental/fs/write", sdk.http.url)
-      url.searchParams.set("location[directory]", location().directory)
-      url.searchParams.set("path", `${info.paths.tmp}/uploads/${uuid()}/${file.name}`)
+      url.searchParams.set("location[directory]", info.paths.tmp)
+      url.searchParams.set("path", `${info.paths.tmp}/uploads/${uuid()}/${file.name.split(/[\\/]/).pop() || "attachment"}`)
 
       return write(url, file, sdk.http.password, report, signal)
     },
