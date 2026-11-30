@@ -9,9 +9,10 @@ export const handler = Effect.fn("cli.web-ui.handler")(function* (options?: {
   readonly brotli?: BrotliMap
 }) {
   const fileSystem = yield* FileSystem.FileSystem
-  const assets = options?.assets
-    ? Effect.succeed({ files: options.assets, brotli: options.brotli })
-    : yield* Effect.cached(load().pipe(Effect.provideService(FileSystem.FileSystem, fileSystem)))
+  const assets: Effect.Effect<{ readonly files: AssetMap; readonly brotli: BrotliMap | undefined }, unknown> =
+    options?.assets
+      ? Effect.succeed({ files: options.assets, brotli: options.brotli })
+      : yield* Effect.cached(load().pipe(Effect.provideService(FileSystem.FileSystem, fileSystem)))
   return <E, R>(api: Effect.Effect<HttpServerResponse.HttpServerResponse, E, R>) =>
     Effect.gen(function* () {
       const request = yield* HttpServerRequest.HttpServerRequest
@@ -30,7 +31,7 @@ export const handler = Effect.fn("cli.web-ui.handler")(function* (options?: {
     })
 })
 
-function serveUI(
+const serveUI = Effect.fnUntraced(function* (
   request: HttpServerRequest.HttpServerRequest,
   url: URL,
   assets: AssetMap,
@@ -39,15 +40,17 @@ function serveUI(
   const key = url.pathname.replace(/^\//, "")
   // A browser that takes brotli gets the embedded bytes as they are, so the server decompresses nothing. The HTML stays
   // decoded, because its CSP hashes the inline theme script.
-  const encoded = key !== "index.html" && acceptsBrotli(request.headers["accept-encoding"]) ? brotli?.[key] : undefined
-  const requested = encoded ?? assets[key]
+  const encoded =
+    key !== "index.html" && acceptsBrotli(request.headers["accept-encoding"])
+      ? yield* readAsset(brotli?.[key])
+      : undefined
+  const requested = encoded ?? (yield* readAsset(assets[key]))
   if ((key.startsWith("_assets/") || key.startsWith("icons/")) && requested === undefined)
-    return Effect.succeed(HttpServerResponse.empty({ status: 404, headers: { "cache-control": "no-store" } }))
+    return HttpServerResponse.empty({ status: 404, headers: { "cache-control": "no-store" } })
   const name = requested !== undefined ? key : "index.html"
-  const file = requested ?? assets["index.html"]
-  if (file === undefined) return Effect.succeed(HttpServerResponse.empty({ status: 404 }))
-  if (request.method !== "GET" && request.method !== "HEAD")
-    return Effect.succeed(HttpServerResponse.empty({ status: 405 }))
+  const file = requested ?? (yield* readAsset(assets["index.html"]))
+  if (file === undefined) return HttpServerResponse.empty({ status: 404 })
+  if (request.method !== "GET" && request.method !== "HEAD") return HttpServerResponse.empty({ status: 405 })
   const html = name === "index.html"
   const revalidate = html || name === "sw.js" || name === "registerSW.js"
   const headers = {
@@ -57,14 +60,16 @@ function serveUI(
       ? cspForHtml(typeof file === "string" ? file : Buffer.from(file).toString())
       : csp(),
     "x-content-type-options": "nosniff",
-    ...(!html && brotli?.[name] !== undefined ? { vary: "accept-encoding" } : {}),
+    ...(!html && brotli && Object.hasOwn(brotli, name) ? { vary: "accept-encoding" } : {}),
     ...(encoded ? { "content-encoding": "br" } : {}),
   }
-  return Effect.succeed(
-    request.method === "HEAD"
-      ? HttpServerResponse.empty({ status: 200, headers })
-      : HttpServerResponse.raw(file, { headers, contentType: headers["content-type"] }),
-  )
+  return request.method === "HEAD"
+    ? HttpServerResponse.empty({ status: 200, headers })
+    : HttpServerResponse.raw(file, { headers, contentType: headers["content-type"] })
+})
+
+function readAsset<T>(asset: T | Promise<T>) {
+  return asset instanceof Promise ? Effect.tryPromise(() => asset) : Effect.succeed(asset)
 }
 
 function acceptsBrotli(header: string | undefined) {

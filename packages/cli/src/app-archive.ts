@@ -1,5 +1,5 @@
 import { Schema } from "effect"
-import { closeSync, openSync, readSync } from "node:fs"
+import { open } from "node:fs/promises"
 
 // The web UI the CLI serves, embedded as one binary file: a little-endian u32 byte length of a JSON index, the index of
 // each asset's [offset, length] in the body, then the body of brotli-compressed assets. Raw bytes keep the archive the
@@ -37,24 +37,32 @@ export function decode(archive: Uint8Array): Readonly<Record<string, Uint8Array>
 }
 
 /** Keep only the directory resident. Compressed assets are read on demand. */
-export function read(file: string): Readonly<Record<string, Uint8Array>> {
-  const range = (offset: number, size: number) => {
-    const descriptor = openSync(file, "r")
+export async function read(file: string): Promise<Readonly<Record<string, Promise<Uint8Array>>>> {
+  const bunFile = typeof Bun === "undefined" ? undefined : Bun.file(file)
+  const range = async (offset: number, size: number): Promise<Uint8Array> => {
+    if (size === 0) return new Uint8Array()
+    if (bunFile) {
+      const bytes = new Uint8Array(await bunFile.slice(offset, offset + size).arrayBuffer())
+      if (bytes.byteLength !== size) throw new Error("Truncated web UI archive")
+      return bytes
+    }
+    const descriptor = await open(file, "r")
     try {
       const bytes = Buffer.allocUnsafe(size)
       let at = 0
       while (at < size) {
-        const count = readSync(descriptor, bytes, at, size - at, offset + at)
-        if (count === 0) throw new Error("Truncated web UI archive")
-        at += count
+        const { bytesRead } = await descriptor.read(bytes, at, size - at, offset + at)
+        if (bytesRead === 0) throw new Error("Truncated web UI archive")
+        at += bytesRead
       }
       return bytes
     } finally {
-      closeSync(descriptor)
+      await descriptor.close()
     }
   }
-  const length = range(0, 4).readUInt32LE(0)
-  const index = decodeIndex(range(4, length).toString())
+  const header = await range(0, 4)
+  const length = new DataView(header.buffer, header.byteOffset, header.byteLength).getUint32(0, true)
+  const index = decodeIndex(new TextDecoder().decode(await range(4, length)))
   const body = 4 + length
   return new Proxy(index, {
     get(target, key) {
@@ -62,7 +70,7 @@ export function read(file: string): Readonly<Record<string, Uint8Array>> {
       const [offset, size] = target[key]!
       return range(body + offset, size)
     },
-  }) as unknown as Readonly<Record<string, Uint8Array>>
+  }) as unknown as Readonly<Record<string, Promise<Uint8Array>>>
 }
 
 export * as AppArchive from "./app-archive"

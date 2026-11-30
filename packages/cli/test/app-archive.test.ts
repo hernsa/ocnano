@@ -5,19 +5,19 @@ import { tmpdir } from "node:os"
 import path from "node:path"
 
 describe("app archive", () => {
-  test("file directory reads the same assets and reports truncated data", () => {
+  test("file directory reads the same assets and reports truncated data", async () => {
     const directory = mkdtempSync(path.join(tmpdir(), "archive-test-"))
     const file = path.join(directory, "assets.bin")
     try {
       const bytes = AppArchive.encode([["index.html", new Uint8Array([1, 2, 3])], ["empty", new Uint8Array()]])
       writeFileSync(file, bytes)
-      const assets = AppArchive.read(file)
+      const assets = await AppArchive.read(file)
       expect(Object.keys(assets)).toEqual(["index.html", "empty"])
-      expect(assets["index.html"]).toEqual(new Uint8Array([1, 2, 3]))
-      expect(assets["empty"]).toEqual(new Uint8Array())
+      expect(await assets["index.html"]).toEqual(new Uint8Array([1, 2, 3]))
+      expect(await assets["empty"]).toEqual(new Uint8Array())
       expect(assets["missing"]).toBeUndefined()
       writeFileSync(file, bytes.subarray(0, bytes.length - 1))
-      expect(() => assets["index.html"]).toThrow("Truncated")
+      await expect(assets["index.html"]).rejects.toThrow("Truncated")
     } finally {
       rmSync(directory, { recursive: true })
     }
