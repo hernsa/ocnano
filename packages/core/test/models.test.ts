@@ -780,6 +780,26 @@ describe("ModelsDev Service", () => {
     }),
   )
 
+  it.live("reopens a compressed catalog offline and discards a damaged gzip row", () =>
+    Effect.gen(function* () {
+      const cache = makeCache()
+      const body = JSON.stringify(fixture2) + " ".repeat(70_000)
+      const state = yield* Ref.make({ ...initialState, body })
+      const get = ModelsDev.Service.use((s) => s.get())
+      const online = yield* get.pipe(Effect.provide(buildLayer(state, cache, { fetch: true, snapshot: false })))
+      expect(online).toEqual(fixture2Snapshot)
+      const saved = cache.values.get(cacheKey) as { gzip: string; digest: string }
+      expect(typeof saved.gzip).toBe("string")
+      expect(saved.digest).toBe(bodyDigest(body))
+      const offline = () => get.pipe(Effect.provide(buildLayer(state, cache, { fetch: false, snapshot: false })))
+      expect(yield* offline()).toEqual(fixture2Snapshot)
+      cache.values.set(cacheKey, { updatedAt: Date.now(), gzip: "broken" })
+      expect(yield* offline()).toEqual([])
+      expect(cache.values.has(cacheKey)).toBe(false)
+      expect(cache.values.has(metaKey)).toBe(false)
+    }),
+  )
+
   it.live("uses the default models URL when the configured URL is empty", () =>
     Effect.gen(function* () {
       const cache = makeCache()

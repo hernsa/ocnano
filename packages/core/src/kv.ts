@@ -1,6 +1,6 @@
 export * as KV from "./kv.js"
 
-import { and, asc, eq, gt, gte, lt } from "drizzle-orm"
+import { and, asc, eq, gt, gte, lt, sql } from "drizzle-orm"
 import { Context, Effect, Layer, Schema } from "effect"
 import { Database } from "./database/database.js"
 import { makeGlobalNode } from "@ocnano/util/effect/app-node"
@@ -50,7 +50,7 @@ const layer = Layer.effect(
         yield* db
           .insert(KVTable)
           .values({ key, value })
-          .onConflictDoUpdate({ target: KVTable.key, set: { value, time_updated: Date.now() } })
+          .onConflictDoUpdate({ target: KVTable.key, set: { value: sql`excluded.value`, time_updated: Date.now() } })
           .run()
           .pipe(Effect.orDie)
       }),

@@ -1,6 +1,7 @@
 import type { Snapshot } from "../models-dev.js"
 import { gunzipSync } from "node:zlib"
 import rows, { type PackedRow } from "./packed-data.js"
+import { canonicalProvider, providerDigest } from "./canonical.js"
 
 type Decode = (raw: string) => readonly Snapshot[]
 
@@ -25,7 +26,24 @@ export function deferredProvider(
 }
 
 function catalog(entries: readonly PackedRow[]) {
-  return (decode: Decode) => entries.map(([info, env, payload]) => deferredProvider(info, env, payload, decode))
+  let byKey: Map<string, PackedRow> | undefined
+  const loaded = new WeakMap<Decode, Map<PackedRow, Snapshot>>()
+  const read = (row: PackedRow, decode: Decode) => {
+    const cache = loaded.get(decode) ?? new Map<PackedRow, Snapshot>()
+    const previous = cache.get(row)
+    if (previous) return previous
+    const [, , info, environment, payload] = row
+    const snapshot = deferredProvider(info, environment, payload, decode)
+    cache.set(row, snapshot)
+    loaded.set(decode, cache)
+    return snapshot
+  }
+  return Object.assign((decode: Decode) => entries.map((row) => read(row, decode)), {
+    match(key: string, provider: unknown, decode: Decode) {
+      const row = (byKey ??= new Map(entries.map((row) => [row[0], row]))).get(key)
+      if (row && row[1] === providerDigest(canonicalProvider(provider))) return read(row, decode)
+    },
+  })
 }
 
 export default rows && catalog(rows)
