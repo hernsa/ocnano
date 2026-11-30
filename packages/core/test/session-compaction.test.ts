@@ -249,7 +249,7 @@ it.effect("native retention reads users in order after the last local (not provi
   }),
 )
 
-it.effect("history restores blob refs across read batches, including a single large blob", () =>
+it.effect("history restores blob refs across message pages and blob batches", () =>
   Effect.gen(function* () {
     const sessionID = Session.ID.make("ses_batch_media")
     yield* insertSession(sessionID)
@@ -261,35 +261,37 @@ it.effect("history restores blob refs across read batches, including a single la
     })
     yield* SessionBlob.save(db, blobs)
     const missing = "0".repeat(64)
+    const middle = Array.from({ length: 65 }, (_, index) => textUser(`Middle ${index}`))
+    yield* storeMessages(sessionID, middle)
+    const files = [blobs[1].hash, missing, blobs[0].hash, blobs[1].hash].map((hash) => ({
+      uri: SessionStored.ref(hash),
+      mime,
+      source: { type: "inline" as const },
+    }))
+    const ends = [0, 1000].map((seq) => ({
+      id: SessionMessage.ID.create(),
+      session_id: sessionID,
+      type: "user" as const,
+      seq,
+      time_created: 0,
+      data: { text: "Files", time: { created: 0 }, files },
+    }))
     yield* db
       .insert(SessionMessageTable)
-      .values({
-        id: SessionMessage.ID.create(),
-        session_id: sessionID,
-        type: "user",
-        seq: 1,
-        time_created: 0,
-        data: {
-          text: "Files",
-          time: { created: 0 },
-          files: [blobs[1].hash, missing, blobs[0].hash, blobs[1].hash].map((hash) => ({
-            uri: SessionStored.ref(hash),
-            mime,
-            source: { type: "inline" },
-          })),
-        },
-      })
+      .values(ends)
       .run()
       .pipe(Effect.orDie)
-    const [user] = yield* SessionHistory.usersAfterLocalCompaction(db, sessionID)
-    const payloads = user?.type === "user" ? user.files?.map((file) => file.data) : undefined
+    const history = yield* SessionHistory.load(db, sessionID, "local")
+    expect(history.map((message) => message.id)).toEqual([ends[0].id, ...middle.map((message) => message.id), ends[1].id])
     const large = blobs[1].data.toString("base64")
-    expect(payloads).toEqual([
+    const expected = [
       large,
       Buffer.from(`[media unavailable: ${mime}]`).toString("base64"),
       blobs[0].data.toString("base64"),
       large,
-    ])
+    ]
+    for (const message of [history[0], history.at(-1)])
+      expect(message?.type === "user" ? message.files?.map((file) => file.data) : undefined).toEqual(expected)
   }),
 )
 

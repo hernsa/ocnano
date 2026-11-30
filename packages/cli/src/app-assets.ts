@@ -11,7 +11,10 @@ export type BrotliMap = Readonly<Record<string, Uint8Array>>
 
 export const load = Effect.fn("cli.app-assets.load")(function* () {
   const embedded = yield* Effect.tryPromise(() => import("virtual:ocnano-app-assets")).pipe(
-    Effect.map((module) => AppArchive.decode(module.default())),
+    Effect.map((module) => {
+      const archive = module.default()
+      return typeof archive === "string" ? AppArchive.read(archive) : AppArchive.decode(archive)
+    }),
     Effect.option,
   )
   if (Option.isSome(embedded) && (Object.keys(embedded.value).length > 0 || !OCNANO_LOCAL))

@@ -20,7 +20,7 @@ type MessageRow = typeof SessionMessageTable.$inferSelect
 type InboxRow = typeof SessionInboxTable.$inferSelect
 type Part = Extract<MessageRow["data"], { readonly content: unknown }>["content"][number]
 /** Base64 bytes by blob hash. */
-type Blobs = ReadonlyMap<string, string>
+type Blobs = ReadonlyMap<string, string | undefined>
 
 const isFileRef = Schema.is(SessionStored.FileRef)
 const isToolFileRef = Schema.is(SessionStored.ToolFileRef)
@@ -150,11 +150,19 @@ const view = (data: Uint8Array) =>
   Buffer.isBuffer(data) ? data : Buffer.from(data.buffer, data.byteOffset, data.byteLength)
 
 /** Restores inline media for the refs in `session_message` rows. Rows without refs are returned untouched. */
-export const hydrate = Effect.fnUntraced(function* (db: DatabaseService, rows: ReadonlyArray<MessageRow>) {
+export const hydrate = Effect.fnUntraced(function* (
+  db: DatabaseService,
+  rows: ReadonlyArray<MessageRow>,
+  /** A single read transaction can reuse encoded payloads (and remember missing ones) across pages. */
+  previous?: Map<string, string | undefined>,
+) {
   const hashes = new Set<string>()
   for (const row of rows) collect(row.data, hashes)
   if (hashes.size === 0) return rows
-  const blobs = yield* load(db, hashes)
+  if (previous) for (const hash of hashes) if (previous.has(hash)) hashes.delete(hash)
+  const loaded = yield* load(db, hashes)
+  if (previous) for (const hash of hashes) previous.set(hash, loaded.get(hash))
+  const blobs = previous ?? loaded
   return rows.map((row) =>
     rewriteMessage(
       row,

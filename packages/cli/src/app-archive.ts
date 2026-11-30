@@ -1,4 +1,5 @@
 import { Schema } from "effect"
+import { closeSync, openSync, readSync } from "node:fs"
 
 // The web UI the CLI serves, embedded as one binary file: a little-endian u32 byte length of a JSON index, the index of
 // each asset's [offset, length] in the body, then the body of brotli-compressed assets. Raw bytes keep the archive the
@@ -33,6 +34,35 @@ export function decode(archive: Uint8Array): Readonly<Record<string, Uint8Array>
       archive.subarray(body + offset, body + offset + size),
     ]),
   )
+}
+
+/** Keep only the directory resident. Compressed assets are read on demand. */
+export function read(file: string): Readonly<Record<string, Uint8Array>> {
+  const range = (offset: number, size: number) => {
+    const descriptor = openSync(file, "r")
+    try {
+      const bytes = Buffer.allocUnsafe(size)
+      let at = 0
+      while (at < size) {
+        const count = readSync(descriptor, bytes, at, size - at, offset + at)
+        if (count === 0) throw new Error("Truncated web UI archive")
+        at += count
+      }
+      return bytes
+    } finally {
+      closeSync(descriptor)
+    }
+  }
+  const length = range(0, 4).readUInt32LE(0)
+  const index = decodeIndex(range(4, length).toString())
+  const body = 4 + length
+  return new Proxy(index, {
+    get(target, key) {
+      if (typeof key !== "string" || !Object.hasOwn(target, key)) return undefined
+      const [offset, size] = target[key]!
+      return range(body + offset, size)
+    },
+  }) as unknown as Readonly<Record<string, Uint8Array>>
 }
 
 export * as AppArchive from "./app-archive"
