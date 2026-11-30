@@ -38,11 +38,12 @@ export function decode(archive: Uint8Array): Readonly<Record<string, Uint8Array>
 
 /** Keep only the directory resident. Compressed assets are read on demand. */
 export async function read(file: string): Promise<Readonly<Record<string, Promise<Uint8Array>>>> {
-  const bunFile = typeof Bun === "undefined" ? undefined : Bun.file(file)
   const range = async (offset: number, size: number): Promise<Uint8Array> => {
     if (size === 0) return new Uint8Array()
-    if (bunFile) {
-      const bytes = new Uint8Array(await bunFile.slice(offset, offset + size).arrayBuffer())
+    if (typeof Bun !== "undefined") {
+      // A captured BunFile keeps the embedded archive's complete Blob alive.
+      // Keep the virtual filename instead and retain only the requested range.
+      const bytes = new Uint8Array(await Bun.file(file).slice(offset, offset + size).arrayBuffer())
       if (bytes.byteLength !== size) throw new Error("Truncated web UI archive")
       return bytes
     }

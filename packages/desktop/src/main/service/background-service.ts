@@ -70,6 +70,12 @@ const ensure = Effect.fn("BackgroundService.ensure")(function* (mode: Background
         "--service",
         ...(setup.isolated ? ["--hostname", "0.0.0.0", "--port", String(0x0c0c)] : []),
       ],
+      // On Windows, prefer the smaller interpreter footprint for the backend.
+      // The renderer keeps its own JIT; an explicit runtime setting takes priority.
+      env:
+        process.platform === "win32" && process.env.BUN_JSC_useJIT === undefined
+          ? { BUN_JSC_useJIT: "false", OCNANO_BACKEND_NO_JIT: "1" }
+          : undefined,
       onStart: (reason, previousVersion) =>
         runFork(Effect.logInfo("v2 CLI background service starting", { reason, previousVersion })),
     })

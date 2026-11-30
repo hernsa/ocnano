@@ -1,5 +1,6 @@
 #!/usr/bin/env bun
 
+import "./runtime-memory"
 import { ensurePluginRuntime } from "@ocnano/plugin/runtime"
 import { NodeRuntime, NodeServices } from "@effect/platform-node"
 import { Cause, Effect } from "effect"
