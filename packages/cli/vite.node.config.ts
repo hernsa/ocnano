@@ -93,17 +93,6 @@ const nativeBinding = globalThis.__OCNANO_FFF_FFI ?? {
   wrapPointer: unavailable,
   freePointer: unavailable,
 }
-
-function ocNanoBindingPlugin(): Plugin {
-  return {
-    name: "ocnano:native-binding",
-    enforce: "pre",
-    load(id) {
-      if (!/[/\\]native[/\\]oc-nano-binding\.ts$/.test(id)) return
-      return "export default () => __ocLoadOcNano()"
-    },
-  }
-}
 const loadError = undefined
 ${code.slice(start)}`
       }
@@ -114,6 +103,17 @@ ${code.slice(start)}`
       )
       if (transformed === code) this.error("Failed to rewrite FFF binary loader")
       return transformed
+    },
+  }
+}
+
+function ocNanoBindingPlugin(): Plugin {
+  return {
+    name: "ocnano:native-binding",
+    enforce: "pre",
+    load(id) {
+      if (!/[/\\]native[/\\]oc-nano-binding\.ts$/.test(id)) return
+      return "export default () => __ocLoadOcNano()"
     },
   }
 }
