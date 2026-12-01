@@ -3,7 +3,7 @@ $vswhere = Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio/Installer
 $vs = & $vswhere -latest -products '*' -requires Microsoft.VisualStudio.Component.VC.Tools.ARM64 -property installationPath
 if (!$vs) { throw 'Visual Studio ARM64 tools not found' }
 $installer = Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio/Installer/setup.exe'
-$args = @('modify', '--installPath', $vs, '--quiet', '--wait', '--norestart', '--add', 'Microsoft.VisualStudio.Component.VC.14.44.17.14.ARM64', '--add', 'Microsoft.VisualStudio.Component.VC.14.44.17.14.x86.x64')
+$args = @('modify', '--installPath', ('"' + $vs + '"'), '--quiet', '--wait', '--norestart', '--add', 'Microsoft.VisualStudio.Component.VC.14.44.17.14.ARM64', '--add', 'Microsoft.VisualStudio.Component.VC.14.44.17.14.x86.x64')
 $process = Start-Process -FilePath $installer -ArgumentList $args -Wait -PassThru -WindowStyle Hidden
 if ($process.ExitCode -notin @(0, 3010)) { throw "Visual Studio installer failed: $($process.ExitCode)" }
 $tools = Join-Path $vs 'VC/Tools/MSVC'
