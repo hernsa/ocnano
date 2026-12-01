@@ -10,9 +10,7 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use base64::Engine;
 use ocnano_pty::daemon::Registration;
-use ocnano_pty::protocol::{
-    AttachmentRole, Envelope, Request, Response, read_frame, write_frame,
-};
+use ocnano_pty::protocol::{AttachmentRole, Envelope, Request, Response, read_frame, write_frame};
 use ocnano_pty::service::{ProcessInfo, ProcessMode};
 
 struct Daemon {
