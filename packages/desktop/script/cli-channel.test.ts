@@ -47,6 +47,7 @@ test.each(mismatches)(
 
 test("a release desktop requires the CLI version built by the same run", async () => {
   const root = await mkdtemp(join(tmpdir(), "ocnano-cli-version-"))
+
   try {
     const versionFile = join(root, "ocnano-cli.version")
     await writeFile(versionFile, "0.0.0-dev-17403\n")

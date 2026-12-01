@@ -20,6 +20,7 @@ const dir = path.resolve(import.meta.dir, "..")
 const cli = path.resolve(dir, "../cli/dist")
 
 const channel = resolveChannel()
+
 const requireBuiltCli = process.argv.includes("--require-built-cli")
 
 process.chdir(dir)

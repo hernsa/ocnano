@@ -112,9 +112,11 @@ export function packageDirectory(name: string) {
 
 async function copyCliToResources(pkg: string, dest: string) {
   const cli = getCurrentCli()
+
   const manifest = Option.getOrUndefined(
     Schema.decodeUnknownOption(Manifest)(await Bun.file(join(pkg, "package.json")).text()),
   )
+
   if (manifest?.name !== cli.package) throw new Error(`Expected bundled CLI package ${cli.package}: ${pkg}`)
   await copyFile(join(pkg, "bin", cli.os === "win32" ? "ocnano.exe" : "ocnano"), dest)
   await prepareCli(dest)

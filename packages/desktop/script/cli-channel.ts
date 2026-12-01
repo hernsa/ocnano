@@ -12,19 +12,23 @@ const registrationChannels = ["latest", "dev", "beta", "next"] as const
 // the latest channel.
 export function cliChannel(version: string) {
   const preview = /^0\.0\.0-(.+)-([0-9][0-9.]*)$/.exec(version.trim())
+
   if (!preview) return "latest"
+
   return preview[1]
 }
 
 // The channel the bundled CLI has to be built for, so the desktop finds its registration.
 export function desktopChannel(channel: Channel) {
   if (channel === "prod") return "latest"
+
   return channel
 }
 
 export function verifyCliChannel(input: { readonly desktop: Channel; readonly version: string }) {
   const channel = cliChannel(input.version)
   const expected = desktopChannel(input.desktop)
+
   if (channel === expected) return
   throw new Error(
     `The bundled CLI was built for channel ${channel}, but the desktop channel is ${input.desktop}. ` +
@@ -39,9 +43,11 @@ export async function verifyBundledCli(input: {
   readonly expectedVersion?: string
 }) {
   const version = (await readFile(input.versionFile, "utf8").catch(() => "")).trim()
+
   if (!version)
     throw new Error(`The bundled CLI has no version file: ${input.versionFile}. Build the CLI before the desktop app.`)
   verifyCliChannel({ desktop: input.desktop, version })
+
   if (input.expectedVersion && version !== input.expectedVersion)
     throw new Error(`Expected bundled CLI version ${input.expectedVersion}, received ${version}`)
 }

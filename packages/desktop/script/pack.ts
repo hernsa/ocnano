@@ -25,8 +25,10 @@ const app = process.env.OCNANO_DESKTOP_APP
 // before cleanup rather than deleting the prepackaged app being installed.
 if (app) {
   const input = path.resolve(app)
+
   for (const directory of [path.join(dir, "dist"), out]) {
     const relative = path.relative(directory, input)
+
     if (relative === "" || (!relative.startsWith(`..${path.sep}`) && relative !== ".." && !path.isAbsolute(relative)))
       throw new Error(`OCNANO_DESKTOP_APP must be outside packaging output directories: ${input}`)
   }

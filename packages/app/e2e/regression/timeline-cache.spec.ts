@@ -486,6 +486,7 @@ for (const grouped of [true, false]) {
   }) => {
     const thirdID = "ses_timeline_cache_third"
     const sessionIDs = [fixture.sourceID, fixture.targetID, ...(grouped ? [thirdID] : [])]
+
     const history: Record<string, SessionMessageInfo[]> = Object.fromEntries(
       sessionIDs.map((id) => [
         id,
@@ -599,6 +600,7 @@ for (const grouped of [true, false]) {
           ),
       )
       .toBe(true)
+
     if (grouped) {
       // The two most recent views are warm. A third selection evicts the old DOM, while disclosure settings survive.
       await tab(page, fixture.targetID).click()
@@ -611,6 +613,7 @@ for (const grouped of [true, false]) {
       await expect(trigger).toHaveAttribute("aria-expanded", "true")
       await expect(shell.locator('[data-slot="bash-result"]')).toHaveText(`Output for ${fixture.sourceID}`)
     }
+
     await trigger.click()
     await expect(trigger).toHaveAttribute("aria-expanded", "false")
   })
