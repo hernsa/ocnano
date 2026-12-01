@@ -8,6 +8,8 @@
   </a>
 </p>
 <p align="center">The open source AI coding agent.</p>
+
+OC Nano is a fork of [OpenCode](https://github.com/anomalyco/opencode) focused on reducing memory use. It uses a Rust native addon for selected operations, with a fallback when the addon is unavailable. Memory savings depend on the workload and platform; the addon does not replace the whole backend.
 <p align="center">
   <a href="https://opencode.ai/discord"><img alt="Discord" src="https://img.shields.io/discord/1391832426048651334?style=flat-square&label=discord" /></a>
   <a href="https://github.com/hernsa/ocnano/actions/workflows/release-ocnano-desktop.yml"><img alt="Desktop release status" src="https://img.shields.io/github/actions/workflow/status/hernsa/ocnano/release-ocnano-desktop.yml?style=flat-square" /></a>
@@ -69,6 +71,12 @@ To add Authenticode for stable releases, use a separate Windows signing job in a
 ### OC Nano Native Addon (`oc-nano`)
 
 OC Nano can use the [Rust native addon](https://github.com/hernsa/oc-nano) to reuse generated Code Mode tool schemas. The loader falls back when the addon is unavailable. Session history, attachment admission, and live MCP connections are managed by the core runtime. Files selected for a prompt are read afresh, and the SQLite page-cache target is 8 MiB per connection.
+
+### Windows memory behavior
+
+New Windows desktop background services disable the Bun JIT by default to reduce backend memory. This can make CPU-heavy work slower. Set `BUN_JSC_useJIT=true` in the desktop's environment before launching it to keep JIT enabled. An already-running compatible service retains its existing settings until restarted. The desktop's default is removed from the environment passed to coding tools.
+
+In one 20-turn Windows test with a local deterministic model, settled backend private memory was 327 MiB with this setting, compared with 482 MiB for the previous OC Nano build and 583 MiB for OpenCode 2.4.2. The OC Nano workload took about 21% longer with JIT disabled. These single-run results are not a guarantee for other workloads or whole-app memory use.
 
 ### Agents
 
