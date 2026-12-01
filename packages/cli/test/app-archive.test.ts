@@ -1,7 +1,27 @@
 import { describe, expect, test } from "bun:test"
 import { AppArchive } from "../src/app-archive"
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs"
+import { tmpdir } from "node:os"
+import path from "node:path"
 
 describe("app archive", () => {
+  test("file directory reads the same assets and reports truncated data", async () => {
+    const directory = mkdtempSync(path.join(tmpdir(), "archive-test-"))
+    const file = path.join(directory, "assets.bin")
+    try {
+      const bytes = AppArchive.encode([["index.html", new Uint8Array([1, 2, 3])], ["empty", new Uint8Array()]])
+      writeFileSync(file, bytes)
+      const assets = await AppArchive.read(file)
+      expect(Object.keys(assets)).toEqual(["index.html", "empty"])
+      expect(await assets["index.html"]).toEqual(new Uint8Array([1, 2, 3]))
+      expect(await assets["empty"]).toEqual(new Uint8Array())
+      expect(assets["missing"]).toBeUndefined()
+      writeFileSync(file, bytes.subarray(0, bytes.length - 1))
+      await expect(assets["index.html"]).rejects.toThrow("Truncated")
+    } finally {
+      rmSync(directory, { recursive: true })
+    }
+  })
   test("reads back every asset's bytes by key", () => {
     const entries = [
       ["index.html", new TextEncoder().encode("<html></html>")],

@@ -48,7 +48,9 @@ defaults:
 
 jobs:
   plan:
-    if: github.repository == 'hernsa/ocnano'
+    # The inherited pipeline still depends on OpenCode's signing and publishing
+    # infrastructure. OC Nano's releases use release-ocnano-desktop.yml.
+    if: github.repository == 'anomalyco/opencode'
     runs-on: ubuntu-24.04
     permissions:
       contents: read

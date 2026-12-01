@@ -6,6 +6,7 @@ import { AbsolutePath } from "@ocnano/core/schema"
 import { ConflictError } from "@ocnano/protocol/errors"
 import { Global } from "@ocnano/util/global"
 import { Effect } from "effect"
+import { HttpEffect, HttpServerResponse } from "effect/http"
 import { HttpApiBuilder, HttpApiSchema } from "effect/http-api"
 import { Api } from "../api"
 import { requireConnectable } from "./integration"
@@ -29,6 +30,9 @@ export const CredentialHandler = HttpApiBuilder.group(Api, "server.credential", 
         "credential.export",
         Effect.fn(function* () {
           const credential = yield* Credential.Service
+          yield* HttpEffect.appendPreResponseHandler((_request, response) =>
+            Effect.succeed(HttpServerResponse.setHeader(response, "cache-control", "no-store")),
+          )
           return { data: entries(yield* credential.all(), true) }
         }),
       )
@@ -48,7 +52,7 @@ export const CredentialHandler = HttpApiBuilder.group(Api, "server.credential", 
             })
           const created = yield* credential.create(ctx.payload)
           const entry = entries(yield* credential.list(created.integrationID)).find((item) => item.id === created.id)
-          return { data: entry ?? { ...created, active: false } }
+          return { data: entry ?? { ...created, active: false, value: maskValue(created.value) } }
         }),
       )
       .handle(
@@ -90,12 +94,9 @@ function entries(credentials: Credential.Info[], reveal = false) {
   }))
 }
 
-// A listing is metadata: the secret is only handed out by the export endpoint.
+// Integration-defined metadata can hold secrets such as OAuth client credentials.
 function maskValue(value: Credential.Info["value"]): Credential.Info["value"] {
-  if (typeof value !== "object" || value === null) return value
-  const record = value as Record<string, unknown>
-  if (record.type === "key") return { ...record, key: "" } as Credential.Info["value"]
-  if (record.type === "oauth")
-    return { ...record, refresh: "", access: "", expires: 0 } as Credential.Info["value"]
-  return value
+  if (value.type === "key") return { type: value.type, key: "" }
+  if (value.type === "oauth") return { type: value.type, methodID: value.methodID, refresh: "", access: "", expires: 0 }
+  return { type: value.type, methodID: value.methodID }
 }

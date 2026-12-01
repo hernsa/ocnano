@@ -1,0 +1,114 @@
+name: Release OC Nano Desktop
+
+on:
+  push:
+    tags:
+      - "ocnano-desktop-dev-*"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ocnano-desktop-release-${{ github.ref }}
+
+jobs:
+  build:
+    if: github.repository == 'hernsa/ocnano'
+    runs-on: windows-2025
+    timeout-minutes: 60
+    env:
+      OCNANO_CHANNEL: dev
+      OCNANO_TARGET: windows-x64
+    outputs:
+      commit: ${{ steps.source.outputs.commit }}
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: ./.github/actions/setup-bun
+      - name: Set build version
+        shell: bash
+        run: |
+          version="0.0.0-dev-$(git show -s --format=%ct HEAD)"
+          echo "OCNANO_VERSION=$version" >> "$GITHUB_ENV"
+      - name: Build CLI
+        working-directory: packages/cli
+        shell: bash
+        run: bun run build --skip-install
+        env:
+          OCNANO_TARGET: windows-x64-baseline
+      - name: Build desktop
+        working-directory: packages/desktop
+        shell: bash
+        run: bun run build --require-built-cli
+        env:
+          NODE_OPTIONS: --max-old-space-size=4096
+      - name: Pack installer
+        working-directory: packages/desktop
+        shell: pwsh
+        run: |
+          bun run pack
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $env:OCNANO_DESKTOP_APP = Join-Path $env:RUNNER_TEMP 'ocnano-desktop-app'
+          Move-Item -LiteralPath ../../dist/desktop/app -Destination $env:OCNANO_DESKTOP_APP
+          bun run pack
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Record source and artifact checksum
+        id: source
+        working-directory: dist/desktop
+        shell: bash
+        run: |
+          commit="$(git rev-parse HEAD)"
+          printf '%s\n' "$commit" > SOURCE_COMMIT
+          echo "commit=$commit" >> "$GITHUB_OUTPUT"
+          sha256sum --binary ocnano-desktop-win-x64.exe SOURCE_COMMIT > SHA256SUMS
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: ocnano-desktop-win-x64
+          path: dist/desktop
+          if-no-files-found: error
+          compression-level: 0
+
+  publish:
+    needs: build
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+      id-token: write
+      attestations: write
+    env:
+      DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+      SOURCE_COMMIT: ${{ needs.build.outputs.commit }}
+    steps:
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: ocnano-desktop-win-x64
+          path: release
+      - name: Verify source and artifact
+        working-directory: release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          [[ "$SOURCE_COMMIT" =~ ^[0-9a-f]{40}$ ]]
+          tag="refs/tags/$GITHUB_REF_NAME"
+          advertised=$(git ls-remote "https://github.com/$GITHUB_REPOSITORY.git" "$tag" "$tag^{}")
+          commit=$(awk -v tag="$tag" '$2 == tag { direct = $1 } $2 == tag "^{}" { peeled = $1 } END { print peeled ? peeled : direct }' <<<"$advertised")
+          test "$commit" = "$SOURCE_COMMIT"
+          test "$(cat SOURCE_COMMIT)" = "$SOURCE_COMMIT"
+          branch=$(jq -rn --arg branch "$DEFAULT_BRANCH" '$branch | @uri')
+          status=$(gh api "repos/$GITHUB_REPOSITORY/compare/$SOURCE_COMMIT...${branch}?per_page=1" --jq .status)
+          [[ "$status" == "ahead" || "$status" == "identical" ]]
+          test -s ocnano-desktop-win-x64.exe
+          sha256sum --binary ocnano-desktop-win-x64.exe SOURCE_COMMIT | cmp -s - SHA256SUMS
+      - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-path: release/ocnano-desktop-win-x64.exe
+      - name: Publish new prerelease
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" release/ocnano-desktop-win-x64.exe release/SHA256SUMS release/SOURCE_COMMIT \
+            --repo "$GITHUB_REPOSITORY" --verify-tag --prerelease --latest=false \
+            --title "$GITHUB_REF_NAME" \
+            --notes "Windows x64 development build from $SOURCE_COMMIT. GitHub records a build attestation for this installer. The installer is unsigned by Authenticode."

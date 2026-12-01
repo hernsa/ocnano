@@ -16,6 +16,9 @@ import { Provider } from "./provider.js"
 import { Variant } from "./variant.js"
 import { KV } from "./kv.js"
 import snapshotText from "./models-dev/snapshot.txt" with { type: "text" }
+import packed, { deferredProvider } from "./models-dev/packed.js"
+import { canonicalProvider } from "./models-dev/canonical.js"
+import { gunzipSync, gzipSync } from "node:zlib"
 import { isV1, toV2 } from "./models-dev/v1.js"
 
 // Only the fields ocnano reads are decoded. Unknown keys are ignored, and a model that
@@ -170,10 +173,13 @@ const BUILDS_OWN_URL = new Set([
   "aisdk:watsonx-ai-provider",
 ])
 
-const normalize = Effect.fnUntraced(function* (catalog: Record<string, unknown>) {
+const normalize = Effect.fnUntraced(function* (catalog: Record<string, unknown>, deferModels = false, directory = packed) {
   const failed: { readonly model: string; readonly issue: unknown }[] = []
   const unknown = new Set<string>()
-  const snapshots = Object.values(isV1(catalog) ? toV2(catalog) : catalog).flatMap((value) => {
+  const legacy = isV1(catalog)
+  const snapshots = Object.entries(legacy ? toV2(catalog) : catalog).flatMap(([key, value]) => {
+    const matching = deferModels && !legacy ? directory?.match(key, value, decodeProviderSnapshot) : undefined
+    if (matching) return [matching]
     const item = Option.getOrUndefined(decodeProvider(value))
     if (!item) return []
     const providerID = Provider.ID.make(item.id)
@@ -199,6 +205,12 @@ const normalize = Effect.fnUntraced(function* (catalog: Record<string, unknown>)
       package: packageName,
       ...(baseURL ? { settings: { baseURL } } : {}),
     } satisfies Provider.Info
+    if (deferModels) {
+      // A refreshed or file-backed catalog can outlive many sessions. Keep only
+      // its routing metadata and compressed source until this provider is used.
+      const payload = gzipSync(`{${JSON.stringify(key)}:${canonicalProvider(value)}}`, { level: 1 })
+      return [deferredProvider(info, [...item.env], payload, decodeProviderSnapshot)]
+    }
     const models = sources.flatMap((source) => {
       const baseCost = cost(source.model.cost)
       const id = Model.ID.make(source.model.id)
@@ -479,13 +491,16 @@ export class Service extends Context.Service<Service, Interface>()("@ocnano/Mode
 
 const CatalogJson = Schema.fromJsonString(Schema.Record(Schema.String, Schema.Unknown))
 const decodeCatalog = (text: string) => Schema.decodeUnknownEffect(CatalogJson)(text)
-const Cache = Schema.Struct({
+const cacheFields = {
   updatedAt: Schema.Number,
   // Digest of the raw body, persisted so refresh() can skip republishing a
   // byte-identical catalog. Optional for entries written before it existed.
   digest: Schema.optional(Schema.String),
-  body: CatalogJson,
-})
+}
+const Cache = Schema.Union([
+  Schema.Struct({ ...cacheFields, body: CatalogJson }),
+  Schema.Struct({ ...cacheFields, gzip: Schema.String }),
+])
 const CacheMeta = Schema.Struct({
   updatedAt: Schema.Number,
   digest: Schema.optional(Schema.String),
@@ -498,24 +513,24 @@ export const catalogPath = `/experimental/v2.0/api.json?type=${TYPES.join(",")}`
 
 export const decodeSnapshot = (text: string) => decodeCatalog(text).pipe(Effect.flatMap(normalize))
 
-// Bundled snapshot of the catalog at `catalogPath`, committed at
-// packages/core/src/models-dev/snapshot.txt and refreshed via
-// `bun run script/update-models-snapshot.ts`. Release builds bundle the live
-// catalog in its place when it can be fetched. Decoded and normalized once per
-// isolate: the snapshot is a multi-MB module-level constant and one isolate can
-// host many runtimes (Cloudflare colocates Durable Object instances), so
-// per-runtime decoding would multiply the cost.
+/** An indexed directory for a loaded catalog. Only its providers and their current model data are exposed. */
+export const catalogDirectory = (catalog: Record<string, unknown>, directory = packed) => normalize(catalog, true, directory)
+
+function decodeProviderSnapshot(text: string): readonly Snapshot[] {
+  return Effect.runSync(decodeSnapshot(text))
+}
+
+// Multiple runtimes in an isolate share one directory of providers. Release
+// builds already contain the directory, while source runs derive it from JSON.
 let bundledCache: readonly Snapshot[] | undefined
-const bundledSnapshot = Effect.suspend(() =>
-  bundledCache
-    ? Effect.succeed(bundledCache)
-    : decodeSnapshot(snapshotText).pipe(
-        Effect.map((snapshot) => {
-          bundledCache = snapshot
-          return bundledCache
-        }),
-      ),
-)
+const bundledSnapshot = Effect.suspend(() => {
+  if (bundledCache) return Effect.succeed(bundledCache)
+  if (packed) return Effect.succeed((bundledCache = packed(decodeProviderSnapshot)))
+  return decodeCatalog(snapshotText).pipe(
+    Effect.flatMap(catalogDirectory),
+    Effect.map((directory) => (bundledCache = directory)),
+  )
+})
 
 // Versioned so an entry cached from the v1 API is never read as v2.
 function cacheKey(source: string) {
@@ -550,19 +565,36 @@ export const layer = (options?: Options) =>
       const metaKey = `${key}:meta`
       const ttl = Duration.minutes(5)
       const lock = Semaphore.makeUnsafe(1)
+      // Refresh validates the HTTP payload before publishing. An immediate reader
+      // can reuse that parse. Allow GC to reclaim it when there are no readers.
+      let justFetched: { digest: string; catalog: WeakRef<Record<string, unknown>> } | undefined
       // The v1 catalog was cached under unversioned keys; free that multi-MB row.
       yield* kv.remove(key.replace("models-dev:v2:", "models-dev:"))
       yield* kv.remove(`${key.replace("models-dev:v2:", "models-dev:")}:meta`)
 
       const loadFromCache = Effect.fnUntraced(function* () {
+        const fresh = justFetched
+        justFetched = undefined
+        const decoded = fresh?.catalog.deref()
+        if (fresh && decoded) {
+          const meta = Option.getOrUndefined(Schema.decodeUnknownOption(CacheMeta)(yield* kv.get(metaKey)))
+          if (meta?.digest === fresh.digest) return { catalog: decoded, updatedAt: meta.updatedAt, digest: meta.digest }
+        }
         const value = yield* kv.get(key)
         const cached = Schema.decodeUnknownOption(Cache)(value)
-        if (Option.isSome(cached))
-          return {
-            catalog: cached.value.body,
-            updatedAt: cached.value.updatedAt,
-            digest: cached.value.digest,
+
+        if (Option.isSome(cached)) {
+          const row = cached.value
+          if ("body" in row) return { catalog: row.body, updatedAt: row.updatedAt, digest: row.digest }
+          try {
+            const raw = gunzipSync(Buffer.from(row.gzip, "base64")).toString()
+            const catalog = Option.getOrUndefined(Schema.decodeUnknownOption(CatalogJson)(raw))
+
+            if (catalog) return { catalog, updatedAt: row.updatedAt, digest: row.digest }
+          } catch {
+            // A damaged cache row follows the same recovery path as invalid JSON.
           }
+        }
         if (value === undefined) return
         yield* kv.remove(key)
         yield* kv.remove(metaKey)
@@ -618,7 +650,11 @@ export const layer = (options?: Options) =>
         digest = bodyDigest(text),
       ) {
         const updatedAt = Date.now()
-        yield* kv.set(key, { updatedAt, digest, body: text }).pipe(
+        // SQLite's JSON adapter otherwise escapes a multi-megabyte catalog into
+        // another string for storage. Tiny catalogs can stay in the legacy form.
+        const body: Record<string, string> =
+          text.length < 64 * 1024 ? { body: text } : { gzip: gzipSync(text, { level: 1 }).toString("base64") }
+        yield* kv.set(key, { updatedAt, digest, ...body }).pipe(
           Effect.andThen(writeMeta(updatedAt, digest, etag)),
           Effect.catchCauseIf(
             (cause) => !Cause.hasInterruptsOnly(cause),
@@ -637,9 +673,9 @@ export const layer = (options?: Options) =>
 
       const populate = Effect.gen(function* () {
         const fromFile = yield* loadFromFile
-        if (fromFile) return yield* normalize(fromFile)
+        if (fromFile) return yield* catalogDirectory(fromFile)
         const cached = options?.file ? undefined : yield* loadFromCache()
-        if (cached) return yield* normalize(cached.catalog)
+        if (cached) return yield* catalogDirectory(cached.catalog)
         const bundled = yield* loadSnapshot
         if (bundled) return bundled
         if (!fetch) return []
@@ -650,7 +686,7 @@ export const layer = (options?: Options) =>
             return yield* fetchAndWrite()
           }),
         )
-        return yield* normalize(catalog)
+        return yield* catalogDirectory(catalog)
       }).pipe(Effect.withSpan("ModelsDev.populate"), Effect.orDie)
 
       const [cachedGet, invalidate] = yield* Effect.cachedInvalidateWithTTL(populate, Duration.infinity)
@@ -675,8 +711,9 @@ export const layer = (options?: Options) =>
                 return
               }
               if (!response) return
-              yield* decodeCatalog(response.text)
+              const catalog = yield* decodeCatalog(response.text)
               yield* writeCache(response.text, response.etag, digest)
+              if (digest) justFetched = { digest, catalog: new WeakRef(catalog) }
               yield* invalidate
               yield* bus.publish(ModelsDev.Event.Refreshed, {}, { global: true })
             }),

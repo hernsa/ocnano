@@ -1,14 +1,14 @@
 import { ServerAuth } from "../auth"
-import { UnauthorizedError } from "@ocnano/protocol/errors"
 import { Authorization } from "@ocnano/protocol/middleware/authorization"
 export { Authorization } from "@ocnano/protocol/middleware/authorization"
 import { PTY_CONNECT_PATH, PTY_CONNECT_TICKET_QUERY } from "@ocnano/protocol/groups/pty"
 import { PERSISTENT_PTY_CONNECT_PATH } from "@ocnano/protocol/groups/persistent-pty"
 import { MCP_CLIENT_PATH } from "@ocnano/protocol/groups/mcp"
 import { PAIRING_CONNECT_PATH } from "@ocnano/protocol/groups/server"
-import { Effect, Layer, Redacted } from "effect"
+import { CREDENTIAL_EXPORT_PATH } from "@ocnano/protocol/groups/credential"
+import { Clock, Effect, Layer, Option, Redacted } from "effect"
 import { Base64 } from "effect/encoding"
-import { HttpEffect, HttpRouter, HttpServerRequest, HttpServerResponse } from "effect/http"
+import { HttpRouter, HttpServerRequest, HttpServerResponse } from "effect/http"
 
 const AUTH_TOKEN_QUERY = "auth_token"
 const WWW_AUTHENTICATE = 'Basic realm="Secure Area"'
@@ -30,13 +30,13 @@ function decodeCredential(input: string) {
   )
 }
 
-function credentialFromRequest(request: HttpServerRequest.HttpServerRequest) {
+function credentialFromRequest(request: HttpServerRequest.HttpServerRequest, allowQuery: boolean) {
   // The header wins: it is the one credential the client controls and the one that never
   // reaches a log. A token in the query string is read only for plain reads, because a
   // query string ends up in access logs, proxy logs and browser history.
   const match = /^Basic\s+(.+)$/i.exec(request.headers.authorization ?? "")
   if (match) return decodeCredential(match[1])
-  if (request.method === "GET") {
+  if (allowQuery && request.method === "GET") {
     const url = new URL(request.url, "http://localhost")
     const token = url.searchParams.get(AUTH_TOKEN_QUERY)
     if (token) return decodeCredential(token)
@@ -44,57 +44,9 @@ function credentialFromRequest(request: HttpServerRequest.HttpServerRequest) {
   return Effect.succeed(emptyCredential())
 }
 
-// Failed authentications are counted per client so a password cannot be guessed one
-// attempt at a time. A client that authenticates clears its count. The counters expire
-// with their window, so an idle server forgets them.
 const FAILURE_WINDOW_MS = 60_000
 const MAX_FAILURES = 20
-// A client that rotates the address it forwards must not grow the table for ever.
 const MAX_TRACKED_CLIENTS = 1024
-const failures = new Map<string, { count: number; resetAt: number }>()
-
-function clientKey(request: HttpServerRequest.HttpServerRequest) {
-  const forwarded = request.headers["x-forwarded-for"]
-  if (typeof forwarded === "string" && forwarded.length > 0) return forwarded.split(",")[0]?.trim() || "local"
-  return "local"
-}
-
-function failedAttempts(key: string) {
-  const entry = failures.get(key)
-  if (!entry) return 0
-  if (Date.now() >= entry.resetAt) {
-    failures.delete(key)
-    return 0
-  }
-  return entry.count
-}
-
-function recordFailure(key: string) {
-  const entry = failures.get(key)
-  if (!entry || Date.now() >= entry.resetAt) {
-    pruneFailures()
-    failures.set(key, { count: 1, resetAt: Date.now() + FAILURE_WINDOW_MS })
-    return
-  }
-  entry.count += 1
-}
-
-// Drop the counters that fell out of their window, then the oldest ones when the table
-// is still over its cap. Without this a client that rotates the address it forwards
-// would leave an entry behind for every request it makes.
-function pruneFailures() {
-  const now = Date.now()
-  for (const [key, entry] of failures) if (now >= entry.resetAt) failures.delete(key)
-  while (failures.size > MAX_TRACKED_CLIENTS) {
-    const oldest = failures.keys().next()
-    if (oldest.done) return
-    failures.delete(oldest.value)
-  }
-}
-
-function clearFailures(key: string) {
-  failures.delete(key)
-}
 
 const UNAUTHORIZED_MESSAGE = "Authentication required"
 
@@ -105,17 +57,10 @@ function challengeRequest(request: HttpServerRequest.HttpServerRequest) {
   return mode === undefined || mode === "navigate"
 }
 
-// Matches what the Authorization middleware encodes, for requests rejected before the HttpApi runs.
-export function unauthorizedResponse(request: HttpServerRequest.HttpServerRequest) {
+function unauthorizedResponse(request: HttpServerRequest.HttpServerRequest) {
   return HttpServerResponse.jsonUnsafe(
     { _tag: "UnauthorizedError", message: UNAUTHORIZED_MESSAGE },
     { status: 401, headers: challengeRequest(request) ? { "www-authenticate": WWW_AUTHENTICATE } : undefined },
-  )
-}
-
-export function authorizedRequest(request: HttpServerRequest.HttpServerRequest, config: ServerAuth.Info) {
-  return credentialFromRequest(request).pipe(
-    Effect.map((credential) => ServerAuth.authorized(credential, config) || authorizedSessionCookie(request, config)),
   )
 }
 
@@ -128,11 +73,48 @@ function authorizedSessionCookie(request: HttpServerRequest.HttpServerRequest, c
   return ServerAuth.verifySession(token, config)
 }
 
+export function makeAuthorizationCheck(config: ServerAuth.Info) {
+  const failures = new Map<string, { count: number; resetAt: number }>()
+  return Effect.fnUntraced(function* (request: HttpServerRequest.HttpServerRequest, routePath: string) {
+    // Existing same-origin cookie sessions stay available when a shared peer is throttled.
+    if (authorizedSessionCookie(request, config)) return
+    // Use the adapter's socket peer. Embedded calls without peer metadata have no network identity here.
+    const peer = Option.getOrUndefined(request.peerAddress)
+    const now = yield* Clock.currentTimeMillis
+    const failure = peer === undefined ? undefined : failures.get(peer)
+    if (failure && now < failure.resetAt && failure.count >= MAX_FAILURES)
+      return HttpServerResponse.jsonUnsafe(
+        { _tag: "TooManyRequestsError", message: "Too many failed authentication attempts" },
+        {
+          status: 429,
+          headers: { "retry-after": String(Math.ceil((failure.resetAt - now) / 1000)) },
+        },
+      )
+    const credential = yield* credentialFromRequest(request, routePath !== CREDENTIAL_EXPORT_PATH)
+    if (ServerAuth.authorized(credential, config)) {
+      if (peer !== undefined) failures.delete(peer)
+      return
+    }
+    if (peer !== undefined && credential.username !== "") {
+      const current = failures.get(peer)
+      if (current && now < current.resetAt) current.count += 1
+      else {
+        for (const [key, entry] of failures) if (now >= entry.resetAt) failures.delete(key)
+        const oldest = failures.keys().next()
+        if (failures.size >= MAX_TRACKED_CLIENTS && !oldest.done) failures.delete(oldest.value)
+        failures.set(peer, { count: 1, resetAt: now + FAILURE_WINDOW_MS })
+      }
+    }
+    return unauthorizedResponse(request)
+  })
+}
+
 export const authorizationLayer = Layer.effect(
   Authorization,
   Effect.gen(function* () {
     const config = yield* ServerAuth.Config
     if (!ServerAuth.required(config)) return Authorization.of((effect) => effect)
+    const check = makeAuthorizationCheck(config)
     return Authorization.of((effect) =>
       Effect.gen(function* () {
         const request = yield* HttpServerRequest.HttpServerRequest
@@ -150,26 +132,8 @@ export const authorizationLayer = Layer.effect(
             !!url.searchParams.get(PTY_CONNECT_TICKET_QUERY)) ||
           route.route.path === PAIRING_CONNECT_PATH
         if (ticketed) return yield* effect
-        // Every other request needs the server password or a session cookie.
-        const key = clientKey(request)
-        if (failedAttempts(key) >= MAX_FAILURES)
-          return HttpServerResponse.jsonUnsafe(
-            { _tag: "TooManyRequestsError", message: "Too many failed authentication attempts" },
-            {
-              status: 429,
-              headers: { "retry-after": String(Math.ceil(FAILURE_WINDOW_MS / 1000)) },
-            },
-          )
-        if (!(yield* authorizedRequest(request, config))) {
-          recordFailure(key)
-          if (challengeRequest(request))
-            yield* HttpEffect.appendPreResponseHandler((_request, response) =>
-              Effect.succeed(HttpServerResponse.setHeader(response, "www-authenticate", WWW_AUTHENTICATE)),
-            )
-          return yield* new UnauthorizedError({ message: UNAUTHORIZED_MESSAGE })
-        }
-        clearFailures(key)
-        return yield* effect
+        const rejection = yield* check(request, route.route.path)
+        return rejection ?? (yield* effect)
       }),
     )
   }),

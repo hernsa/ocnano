@@ -1,5 +1,5 @@
 <p align="center">
-  <a href="https://opencode.ai">
+  <a href="https://github.com/hernsa/ocnano">
     <picture>
       <source srcset=".github/assets/logo-ornate-dark.svg" media="(prefers-color-scheme: dark)">
       <source srcset=".github/assets/logo-ornate-light.svg" media="(prefers-color-scheme: light)">
@@ -8,10 +8,11 @@
   </a>
 </p>
 <p align="center">The open source AI coding agent.</p>
+
+OC Nano is a fork of [OpenCode](https://github.com/anomalyco/opencode) focused on reducing memory use. It uses a Rust native addon for selected operations, with a fallback when the addon is unavailable. Memory savings depend on the workload and platform; the addon does not replace the whole backend.
 <p align="center">
   <a href="https://opencode.ai/discord"><img alt="Discord" src="https://img.shields.io/discord/1391832426048651334?style=flat-square&label=discord" /></a>
-  <a href="https://www.npmjs.com/package/@ocnano/cli"><img alt="npm" src="https://img.shields.io/npm/v/@ocnano/cli?style=flat-square" /></a>
-  <a href="https://github.com/hernsa/ocnano/actions/workflows/release.yml"><img alt="Build status" src="https://img.shields.io/github/actions/workflow/status/hernsa/ocnano/release.yml?style=flat-square&branch=dev" /></a>
+  <a href="https://github.com/hernsa/ocnano/actions/workflows/release-ocnano-desktop.yml"><img alt="Desktop release status" src="https://img.shields.io/github/actions/workflow/status/hernsa/ocnano/release-ocnano-desktop.yml?style=flat-square" /></a>
 </p>
 
 <p align="center">
@@ -45,57 +46,37 @@
 
 ### Installation
 
-```bash
-# YOLO
-curl -fsSL https://opencode.ai/v2/install | bash
-
-# Package managers
-npm i -g @ocnano/cli@latest      # or bun/pnpm/yarn
-brew install hernsa/tap/ocnano-v2 # macOS and Linux (recommended, always up to date)
-brew install ocnano              # macOS and Linux (official brew formula, updated less)
-sudo pacman -S ocnano            # Arch Linux (Stable)
-paru -S ocnano-beta              # Arch Linux (Latest from AUR)
-mise use -g ocnano               # Any OS
-nix run github:hernsa/ocnano  # Nix
-```
-
-> [!TIP]
-> Remove versions older than 0.1.x before installing.
-
-### Desktop App (BETA)
-
-OC Nano is also available as a desktop application. Download it from [opencode.ai/download](https://opencode.ai/download).
-
-| Platform              | Download                       |
-| --------------------- | ------------------------------ |
-| macOS (Apple Silicon) | `ocnano-desktop-mac-arm64.dmg` |
-| macOS (Intel)         | `ocnano-desktop-mac-x64.dmg`   |
-| Windows               | `ocnano-desktop-win-x64.exe`   |
-| Linux                 | `.deb`, `.rpm`, or `.AppImage` |
+Build the CLI from this checkout using the Bun version in `package.json`. On macOS or Linux, install the resulting executable with `./install --binary /path/to/ocnano`.
 
 ```bash
-# macOS (Homebrew)
-brew install --cask ocnano-desktop
+bun install --frozen-lockfile
+bun run --cwd packages/cli build --single --skip-install
 ```
 
-#### Installation Directory
+The install script places the CLI in `$HOME/.ocnano/bin`.
 
-The install script installs OC Nano to `$HOME/.ocnano/bin`.
+### Windows Desktop (development builds)
+
+The [OC Nano releases page](https://github.com/hernsa/ocnano/releases) lists Windows x64 development installers. The tagged release workflow publishes the installer, `SHA256SUMS`, and `SOURCE_COMMIT`. Verify the workflow attestation before running a download. The Windows installers are unsigned by Authenticode.
+
+```powershell
+$tag = '<release tag>'
+gh attestation verify .\ocnano-desktop-win-x64.exe --repo hernsa/ocnano --signer-workflow hernsa/ocnano/.github/workflows/release-ocnano-desktop.yml --source-ref "refs/tags/$tag"
+```
+
+Release maintainers should restrict creation, movement, and deletion of `ocnano-desktop-dev-*` tags and enable GitHub release immutability. The workflow verifies that the tag still identifies the built commit and that the commit is on the default branch.
+
+To add Authenticode for stable releases, use a separate Windows signing job in a protected GitHub environment. Give its Microsoft Entra OIDC identity the Artifact Signing Certificate Profile Signer role for the fork's public-trust certificate profile. Have it verify the built bytes, sign and timestamp the app and CLI executables before packing, then sign and timestamp the installer. Verify the resulting signature and publish checksums and provenance for the final signed bytes. The development workflow can continue without signing credentials. [Microsoft signing setup](https://learn.microsoft.com/en-us/azure/artifact-signing/how-to-signing-integrations) · [GitHub Actions OIDC setup](https://github.com/Azure/artifact-signing-action/blob/main/docs/OIDC.md)
 
 ### OC Nano Native Addon (`oc-nano`)
 
-OC Nano includes a Rust native addon ([github.com/hernsa/oc-nano](https://github.com/hernsa/oc-nano)) that replaces six memory-hot paths in the TypeScript core. It is bundled with the desktop app and CLI as `oc_nano_native.node` and loads lazily via `packages/core/src/native/oc-nano-binding.ts`. When the addon is present, memory usage drops substantially; when it is missing, OC Nano falls back to the pure-JS implementations gracefully.
+OC Nano can use the [Rust native addon](https://github.com/hernsa/oc-nano) to reuse generated Code Mode tool schemas. The loader falls back when the addon is unavailable. Session history, attachment admission, and live MCP connections are managed by the core runtime. Files selected for a prompt are read afresh, and the SQLite page-cache target is 8 MiB per connection.
 
-| Hot path | Optimization |
-|----------|-------------|
-| Attachments (`session/prompt.ts`) | Native attachment arena keyed by `uri\|start\|end\|size:mtime`, bounded to an 8 MiB byte budget + 128-entry LRU (was unbounded, retained every payload forever) |
-| History compaction (`session/compaction.ts`) | `flattenPlan` + `renderPlan` (size-independent, byte-identical); precomputed plans LRU-capped at 64 (was re-materialising full history each iteration) |
-| Tool schemas (`core/tool.ts`) | Native schema cache keyed by `(model, tool_set_hash)` with 300s TTL (was re-derived every turn) |
-| Instructions (`session/instructions.ts`) | Native path-interned `instructions_load` (was unbounded concurrent file reads, could serve stale copies) |
-| MCP pool (`core/mcp/pool.ts`) | Native LRU+TTL additive mirror (JS maps remain source of truth) |
-| SQLite (`core/database/database.ts`) | `PRAGMA cache_size` reduced from `-64000` (64 MiB/conn) to `-8192` (8 MiB/conn) |
+### Windows memory behavior
 
-Measured on an isolated process with 200 attachments of 1 MiB each: the bounded addon retains **8 MiB live** vs **unbounded** on the old build, cutting RSS delta from **+262.3 MiB** to **+70.6 MiB** (~3.7x less).
+New Windows desktop background services disable the Bun JIT by default to reduce backend memory. This can make CPU-heavy work slower. Set `BUN_JSC_useJIT=true` in the desktop's environment before launching it to keep JIT enabled. An already-running compatible service retains its existing settings until restarted. The desktop's default is removed from the environment passed to coding tools.
+
+In one 20-turn Windows test with a local deterministic model, settled backend private memory was 327 MiB with this setting, compared with 482 MiB for the previous OC Nano build and 583 MiB for OpenCode 2.4.2. The OC Nano workload took about 21% longer with JIT disabled. These single-run results are not a guarantee for other workloads or whole-app memory use.
 
 ### Agents
 

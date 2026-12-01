@@ -6,6 +6,35 @@ import { tmpdirScoped } from "../../core/test/fixture/tmpdir"
 import { it } from "../../core/test/lib/effect"
 import { startServer } from "./fixture/server"
 
+it.live("round trips a remote attachment staged under the advertised temporary directory", () =>
+  Effect.gen(function* () {
+    const tmp = yield* tmpdirScoped()
+    const server = yield* startServer(path.join(tmp.path, "config"))
+    yield* Effect.promise(async () => {
+      const info = await fetch(new URL("/api/info", server.base), { headers: server.headers })
+      expect(info.status).toBe(200)
+      const root = (await info.json()).paths.tmp
+      const directory = await fs.mkdtemp(path.join(root, "upload-test-"))
+      try {
+        const target = path.join(directory, "note.txt")
+        const url = new URL("/api/experimental/fs/write", server.base)
+        url.searchParams.set("location[directory]", root)
+        url.searchParams.set("path", target)
+        const response = await fetch(url, {
+          method: "POST",
+          headers: { ...server.headers, "content-type": "application/octet-stream" },
+          body: "attachment",
+        })
+        expect(response.status).toBe(200)
+        expect((await response.json()).data.path).toBe(target)
+        expect(await fs.readFile(target, "utf8")).toBe("attachment")
+      } finally {
+        await fs.rm(directory, { recursive: true, force: true })
+      }
+    })
+  }),
+)
+
 it.live(
   "browsing parents and siblings reuses the current Location and its MCP process",
   () =>

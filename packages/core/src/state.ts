@@ -1,6 +1,7 @@
 export * as State from "./state.js"
 
 import { Cause, Context, Effect, Exit, Fiber, Scope } from "effect"
+import { Hash } from "@ocnano/util/hash"
 
 /**
  * A synchronous, replayable edit to the current domain state.
@@ -127,7 +128,7 @@ export function reconcile(
 }
 
 /**
- * Runs `notify` only when the serialized projection of `project(state)` differs from the last
+ * Runs `notify` only when the serialized projection's fingerprint differs from the last
  * notified value. The first notification always runs so a freshly booted Location announces its
  * current catalog even when empty.
  */
@@ -138,7 +139,9 @@ export function changes<State>(
   let published: string | undefined
   return (state) =>
     Effect.suspend(() => {
-      const next = JSON.stringify(project(state)) ?? ""
+      // Skill catalogs can contain megabytes of text per Location. Retain only
+      // the digest used for change detection, rather than another catalog copy.
+      const next = Hash.sha256(JSON.stringify(project(state)) ?? "")
       if (next === published) return Effect.void
       published = next
       return notify(state)

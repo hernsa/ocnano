@@ -1,6 +1,10 @@
 import type { BunPlugin } from "bun"
+import { gzipSync } from "node:zlib"
 import { Effect, Schema } from "effect"
 import { ModelsDev } from "../src/models-dev"
+import { isV1, toV2 } from "../src/models-dev/v1"
+import { canonicalProvider, providerDigest, trimProvider } from "../src/models-dev/canonical"
+import type { PackedRow } from "../src/models-dev/packed-data"
 
 // A floor, not equality: guards against an error page or a truncated body
 // that still parses as a small object.
@@ -15,18 +19,6 @@ export async function fetchModelsSnapshot() {
   return validateModelsSnapshot(trim(await response.text()))
 }
 
-// Model fields ocnano never reads. Dropping them keeps the bundled copy small; every
-// other field, including ones models.dev adds later, is kept as published.
-const UNUSED_MODEL_FIELDS = new Set([
-  "description",
-  "canonical_id",
-  "knowledge",
-  "last_updated",
-  "deprecation_date",
-  "open_weights",
-  "metadata",
-])
-
 const Catalog = Schema.fromJsonString(
   Schema.Record(
     Schema.String,
@@ -39,22 +31,7 @@ const Catalog = Schema.fromJsonString(
 
 function trim(text: string) {
   const catalog = Schema.decodeUnknownSync(Catalog)(text)
-  return JSON.stringify(
-    Object.fromEntries(
-      Object.entries(catalog).map(([id, provider]) => [
-        id,
-        {
-          ...provider,
-          models: Object.fromEntries(
-            Object.entries(provider.models).map(([modelID, model]) => [
-              modelID,
-              Object.fromEntries(Object.entries(model).filter(([key]) => !UNUSED_MODEL_FIELDS.has(key))),
-            ]),
-          ),
-        },
-      ]),
-    ),
-  )
+  return JSON.stringify(Object.fromEntries(Object.entries(catalog).map(([id, provider]) => [id, trimProvider(provider)])))
 }
 
 async function validateModelsSnapshot(text: string) {
@@ -73,10 +50,23 @@ export async function bundledModelsSnapshot() {
 }
 
 export function modelsSnapshotPlugin(text: string): BunPlugin {
+  const raw: Record<string, unknown> = JSON.parse(text)
+  const catalog = isV1(raw) ? toV2(raw) : raw
+  const rows = Object.entries(catalog).flatMap<PackedRow>(([key, value]) => {
+    const canonical = canonicalProvider(value)
+    const provider = `{${JSON.stringify(key)}:${canonical}}`
+    const [snapshot] = Effect.runSync(ModelsDev.decodeSnapshot(provider))
+    if (!snapshot) return []
+    return [[key, providerDigest(canonical), snapshot.info, snapshot.environment, gzipSync(provider).toString("base64")]]
+  })
   return {
     name: "ocnano-models-snapshot",
     setup(build) {
-      build.onLoad({ filter: /models-dev[/\\]snapshot\.txt$/ }, () => ({ contents: text, loader: "text" }))
+      build.onLoad({ filter: /models-dev[/\\]snapshot\.txt$/ }, () => ({ contents: "{}", loader: "text" }))
+      build.onLoad({ filter: /models-dev[/\\]packed-data\.ts$/ }, () => ({
+        loader: "js",
+        contents: `export default ${JSON.stringify(rows)}`,
+      }))
     },
   }
 }

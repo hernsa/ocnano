@@ -12,11 +12,18 @@ export const password = Config.Redacted("OCNANO_PASSWORD").pipe(
   Config.withDefault(undefined),
 )
 
+const credentialVariables = new Set([
+  "OCNANO_PASSWORD",
+  "OCNANO_SERVER_PASSWORD",
+  "OCNANO_API_KEY",
+  "OCNANO_SSH_ASKPASS_TOKEN",
+])
+
 export function session() {
   return Object.fromEntries(
     Object.entries(process.env).filter(
       (entry): entry is [string, string] =>
-        entry[1] !== undefined && entry[0] !== "OCNANO_PASSWORD" && entry[0] !== "OCNANO_SERVER_PASSWORD",
+        entry[1] !== undefined && !credentialVariables.has(entry[0].toUpperCase()),
     ),
   )
 }

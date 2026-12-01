@@ -289,14 +289,16 @@ export type Definition = {
   readonly sourceConnection?: IntegrationConnection.Info
 }
 
+type ProviderInput = {
+  readonly info: Info
+  readonly models: readonly Model.Info[]
+  readonly sourceConnection?: IntegrationConnection.Info
+}
+
 export interface Editor {
   readonly list: () => readonly Definition[]
   readonly get: (providerID: ID) => Definition | undefined
-  readonly add: (definition: {
-    readonly info: Info
-    readonly models: readonly Model.Info[]
-    readonly sourceConnection?: IntegrationConnection.Info
-  }) => void
+  readonly add: (definition: ProviderInput) => void
   readonly update: (providerID: ID, update: (provider: MutableInfo) => void) => void
   readonly remove: (providerID: ID) => void
   readonly models: {
@@ -336,6 +338,60 @@ function index(providerID: ID, models: readonly Model.Info[]) {
   indexes.set(providerID, result)
   definitions.set(models, indexes)
   return result
+}
+
+// Freezing a provider snapshot must not traverse an inactive provider's model inventory.
+class DeferredModelIndex implements ReadonlyMap<Model.ID, Model.Info> {
+  #read: () => ReadonlyMap<Model.ID, Model.Info>
+
+  constructor(load: () => ReadonlyMap<Model.ID, Model.Info>) {
+    this.#read = () => {
+      const value = load()
+      this.#read = () => value
+      return value
+    }
+    Object.freeze(this)
+  }
+
+  get size() {
+    return this.#read().size
+  }
+  get(key: Model.ID) {
+    return this.#read().get(key)
+  }
+  has(key: Model.ID) {
+    return this.#read().has(key)
+  }
+  entries() {
+    return this.#read().entries()
+  }
+  keys() {
+    return this.#read().keys()
+  }
+  values() {
+    return this.#read().values()
+  }
+  [Symbol.iterator]() {
+    return this.entries()
+  }
+  forEach(callback: (model: Model.Info, id: Model.ID, index: ReadonlyMap<Model.ID, Model.Info>) => void, receiver?: unknown) {
+    this.#read().forEach((model, id) => callback.call(receiver, model, id, this))
+  }
+}
+
+const deferredDefinitions = new WeakMap<ProviderInput, DeferredModelIndex>()
+
+/** The shared catalog's model definitions can wait until the provider's inventory is first read. */
+export function deferModels(info: Info, load: () => readonly Model.Info[]): ProviderInput {
+  let models: readonly Model.Info[] | undefined
+  const definition = {
+    info,
+    get models() {
+      return (models ??= load())
+    },
+  }
+  deferredDefinitions.set(definition, new DeferredModelIndex(() => index(info.id, definition.models)))
+  return definition
 }
 
 const layer = Layer.effect(
@@ -382,7 +438,7 @@ const layer = Layer.effect(
           add: (definition) => {
             records.set(definition.info.id, {
               provider: structuredClone(definition.info) as MutableInfo,
-              models: index(definition.info.id, definition.models),
+              models: deferredDefinitions.get(definition) ?? index(definition.info.id, definition.models),
               sourceConnection: definition.sourceConnection,
             })
           },

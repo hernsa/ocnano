@@ -1,4 +1,4 @@
-import { and, asc, desc, eq, gte, inArray, lt, or, sql } from "drizzle-orm"
+import { and, asc, desc, eq, gt, gte, inArray, lt, or, sql, type SQL } from "drizzle-orm"
 import { Message } from "@ocnano/ai/effect"
 import { Effect, Option, Schema } from "effect"
 import type { Model } from "@ocnano/schema/model"
@@ -16,6 +16,12 @@ import { SessionMessageTable, SessionPartTable } from "./sql.js"
 import { SessionStored } from "./stored.js"
 
 type DatabaseService = Database.Interface["db"]
+type MessageRow = typeof SessionMessageTable.$inferSelect
+type Entry = { readonly seq: number; readonly message: SessionMessage.Info }
+
+// The runner ultimately needs its complete decoded history. Limit how much of its raw SQLite
+// rows and split parts coexist with that history while building it.
+const HISTORY_PAGE_ROWS = 64
 
 const decode = Schema.decodeUnknownEffect(SessionMessage.Info)
 const decodeSync = Schema.decodeUnknownSync(SessionMessage.Info)
@@ -190,33 +196,55 @@ export const decodeMessageRowsWithRefs = Effect.fnUntraced(function* (
   )
 })
 
+const forMessagePages = Effect.fnUntraced(function* <E>(
+  db: DatabaseService,
+  sessionID: SessionSchema.ID,
+  range: SQL | undefined,
+  visit: (rows: readonly MessageRow[]) => Effect.Effect<void, E>,
+) {
+  let after: number | undefined
+  while (true) {
+    const rows = yield* db
+      .select()
+      .from(SessionMessageTable)
+      .where(
+        and(
+          eq(SessionMessageTable.session_id, sessionID),
+          range,
+          after === undefined ? undefined : gt(SessionMessageTable.seq, after),
+        ),
+      )
+      .orderBy(asc(SessionMessageTable.seq))
+      .limit(HISTORY_PAGE_ROWS)
+      .all()
+      .pipe(Effect.orDie)
+    if (rows.length === 0) return
+    yield* visit(rows)
+    if (rows.length < HISTORY_PAGE_ROWS) return
+    after = rows[rows.length - 1].seq
+  }
+})
+
 const messageEntries = Effect.fnUntraced(function* (
   db: DatabaseService,
   sessionID: SessionSchema.ID,
   boundary: Boundary,
   before?: number,
-): Effect.fn.Return<
-  ReadonlyArray<{ readonly seq: number; readonly message: SessionMessage.Info }>,
-  MessageDecodeError
-> {
+): Effect.fn.Return<readonly Entry[], MessageDecodeError> {
   const compaction = yield* latestCompaction(db, sessionID, boundary, before)
-  const rows = yield* db
-    .select()
-    .from(SessionMessageTable)
-    .where(
-      and(
-        eq(SessionMessageTable.session_id, sessionID),
-        compaction ? gte(SessionMessageTable.seq, compaction.seq) : undefined,
-      ),
-    )
-    .orderBy(asc(SessionMessageTable.seq))
-    .all()
-    .pipe(Effect.orDie)
-  const decoded = yield* Effect.forEach(
-    yield* SessionBlob.hydrate(db, yield* withParts(db, rows)),
-    (row) => decodeMessageRow(row).pipe(Effect.map((message) => ({ seq: row.seq, message }))),
-    { concurrency: 1 },
+  const decoded: Entry[] = []
+  const blobs = new Map<string, string | undefined>()
+  yield* forMessagePages(
+    db,
+    sessionID,
+    compaction ? gte(SessionMessageTable.seq, compaction.seq) : undefined,
+    (rows) =>
+      Effect.gen(function* () {
+        const hydrated = yield* SessionBlob.hydrate(db, yield* withParts(db, rows), blobs)
+        for (const row of hydrated) decoded.push({ seq: row.seq, message: yield* decodeMessageRow(row) })
+      }),
   )
+  blobs.clear()
   // A window that cannot replay leaves nothing to start from, so read from the compaction before it.
   const start = decoded[0]
   if (compaction && start && !replayable(start.message, boundary))
@@ -255,22 +283,21 @@ const withRecentText = Effect.fnUntraced(function* (
     .get()
     .pipe(Effect.orDie)
   if (!start) return entries
-  const rows = yield* db
-    .select()
-    .from(SessionMessageTable)
-    .where(
-      and(
-        eq(SessionMessageTable.session_id, sessionID),
-        gte(SessionMessageTable.seq, start.seq),
-        lt(SessionMessageTable.seq, first.seq),
-      ),
-    )
-    .orderBy(asc(SessionMessageTable.seq))
-    .all()
-    .pipe(Effect.orDie)
   // The recent text names attachments by mime and name only, so their bytes are never read.
-  const kept = yield* Effect.forEach(yield* withParts(db, rows), decodeStoredRow, { concurrency: 1 })
-  const recent = kept.map(SessionRecentText.messageToText).filter(Boolean).join("\n\n")
+  const kept: string[] = []
+  yield* forMessagePages(
+    db,
+    sessionID,
+    and(gte(SessionMessageTable.seq, start.seq), lt(SessionMessageTable.seq, first.seq)),
+    (rows) =>
+      Effect.gen(function* () {
+        for (const row of yield* withParts(db, rows)) {
+          const text = SessionRecentText.messageToText(yield* decodeStoredRow(row))
+          if (text) kept.push(text)
+        }
+      }),
+  )
+  const recent = kept.join("\n\n")
   return [{ ...first, message: { ...compaction, metadata: { ...compaction.metadata, recent } } }, ...entries.slice(1)]
 })
 
@@ -279,7 +306,32 @@ export const load = Effect.fn("SessionHistory.load")(function* (
   sessionID: SessionSchema.ID,
   boundary: Boundary,
 ) {
-  return (yield* messageEntries(db, sessionID, boundary)).map((entry) => entry.message)
+  const entries = yield* db.transaction(() => messageEntries(db, sessionID, boundary)).pipe(
+    Effect.catchTag("SqlError", (error) => Effect.die(error)),
+  )
+  return entries.map((entry) => entry.message)
+})
+
+/** User messages eligible for native compaction to retain verbatim, across any earlier native checkpoint. */
+export const usersAfterLocalCompaction = Effect.fn("SessionHistory.usersAfterLocalCompaction")(function* (
+  db: DatabaseService,
+  sessionID: SessionSchema.ID,
+) {
+  const compaction = yield* latestCompaction(db, sessionID, "local")
+  const rows = yield* db
+    .select()
+    .from(SessionMessageTable)
+    .where(
+      and(
+        eq(SessionMessageTable.session_id, sessionID),
+        eq(SessionMessageTable.type, "user"),
+        compaction ? gt(SessionMessageTable.seq, compaction.seq) : undefined,
+      ),
+    )
+    .orderBy(asc(SessionMessageTable.seq))
+    .all()
+    .pipe(Effect.orDie)
+  return yield* decodeMessageRows(db, rows)
 })
 
 export const entriesForRunner = Effect.fn("SessionHistory.entriesForRunner")(function* (

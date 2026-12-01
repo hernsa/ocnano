@@ -1,10 +1,10 @@
 import { define } from "@ocnano/plugin/effect/plugin"
 import { Integration } from "@ocnano/schema/integration"
-import { Provider } from "@ocnano/schema/provider"
 import { Effect, Stream } from "effect"
 import { Bus } from "../bus.js"
 import { Model } from "../model.js"
 import { ModelsDev } from "../models-dev.js"
+import { Provider } from "../provider.js"
 
 // These catalog entries require inference profiles on Bedrock Runtime.
 // Opus/Sonnet 4.6 and Opus 5.5 support in-region calls in eu-west-2 and must remain available.
@@ -35,14 +35,16 @@ export const ModelsDevPlugin = define({
   effect: Effect.fn(function* (ctx) {
     const modelsDev = yield* ModelsDev.Service
     const bus = yield* Bus.Service
+    const registry = yield* Provider.Service
     // Filtering and definition indexes are shared across Locations. Only Model materialization
     // makes mutable copies, after provider configuration and access have been resolved.
     const loaded = { data: snapshots(yield* modelsDev.get()) }
     yield* ctx.integration.transform((integrations) => {
       for (const provider of loaded.data) {
         if (provider.environment.length === 0) continue
-        const integrationID = provider.info.id
-        integrations.update(integrationID, (integration) => (integration.name = provider.info.name))
+        const info = provider.definition.info
+        const integrationID = info.id
+        integrations.update(integrationID, (integration) => (integration.name = info.name))
         integrations.method.update({
           integrationID,
           method: { type: "key" },
@@ -57,17 +59,16 @@ export const ModelsDevPlugin = define({
         })
       }
     })
-    yield* ctx.provider.transform((providers) => {
+    // The public plugin adapter snapshots input arrays. Register the built-in catalog's immutable deferred
+    // definitions directly so provider metadata can be listed while its models remain unopened.
+    yield* registry.transform((providers) => {
       for (const provider of loaded.data) {
-        providers.add({
-          info: { ...provider.info, integrationID: Integration.ID.make(provider.info.id) },
-          models: provider.models,
-        })
+        providers.add(provider.definition)
       }
     })
     const apply = (data: readonly ModelsDev.Snapshot[]) => {
       loaded.data = snapshots(data)
-      return ctx.integration.reload().pipe(Effect.andThen(ctx.provider.reload()))
+      return ctx.integration.reload().pipe(Effect.andThen(registry.reload()))
     }
     yield* bus.subscribe(ModelsDev.Event.Refreshed).pipe(
       Stream.runForEach(() => modelsDev.get().pipe(Effect.flatMap(apply))),
@@ -81,7 +82,12 @@ export const ModelsDevPlugin = define({
   }),
 })
 
-const prepared = new WeakMap<readonly ModelsDev.Snapshot[], readonly ModelsDev.Snapshot[]>()
+type PreparedProvider = {
+  readonly definition: ReturnType<typeof Provider.deferModels>
+  readonly environment: readonly string[]
+}
+
+const prepared = new WeakMap<readonly ModelsDev.Snapshot[], readonly PreparedProvider[]>()
 
 function snapshots(data: readonly ModelsDev.Snapshot[]) {
   const cached = prepared.get(data)
@@ -92,16 +98,18 @@ function snapshots(data: readonly ModelsDev.Snapshot[]) {
       (provider) => provider.info.id !== "azure-cognitive-services" && provider.info.id !== "google-vertex-anthropic",
     )
     .map((provider) => ({
-      ...provider,
-      models: provider.models.filter(
-        (model) =>
-          model.status !== "deprecated" &&
-          // Non-chat models are kept for lookups; the Model service never offers them for sessions.
-          ((model.type ?? "chat") !== "chat" || Model.supportsText(model)) &&
-          !(
-            provider.info.id === Provider.ID.amazonBedrock &&
-            BEDROCK_PROFILE_ONLY_IDS.includes(model.modelID ?? model.id)
-          ),
+      environment: provider.environment,
+      definition: Provider.deferModels({ ...provider.info, integrationID: Integration.ID.make(provider.info.id) }, () =>
+        provider.models.filter(
+          (model) =>
+            model.status !== "deprecated" &&
+            // Non-chat models are kept for lookups; the Model service never offers them for sessions.
+            ((model.type ?? "chat") !== "chat" || Model.supportsText(model)) &&
+            !(
+              provider.info.id === Provider.ID.amazonBedrock &&
+              BEDROCK_PROFILE_ONLY_IDS.includes(model.modelID ?? model.id)
+            ),
+        ),
       ),
     }))
   prepared.set(data, result)

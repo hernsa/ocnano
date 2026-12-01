@@ -42,6 +42,7 @@ const databaseLayer = (lock: Effect.Effect<Semaphore.Semaphore>) =>
         yield* db.run("PRAGMA journal_mode = WAL")
         yield* db.run("PRAGMA synchronous = NORMAL")
         yield* db.run("PRAGMA busy_timeout = 5000")
+        yield* db.run("PRAGMA secure_delete = ON")
         // 8 MiB page cache (negative values are KiB): 8x smaller than the previous 64 MiB,
         // keeping resident memory bounded across many open conversations.
         yield* db.run("PRAGMA cache_size = -8192")
@@ -55,6 +56,16 @@ const databaseLayer = (lock: Effect.Effect<Semaphore.Semaphore>) =>
       return { db }
     }).pipe(Effect.orDie),
   )
+
+export function checkpointWal(db: DatabaseShape) {
+  if (!supportsTuningPragmas || EffectDrizzleSqlite.managesTransactionsNatively(db.$client)) return Effect.void
+  return db.get<{ busy: number }>("PRAGMA wal_checkpoint(TRUNCATE)").pipe(
+    Effect.flatMap((result) =>
+      result?.busy ? Effect.logWarning("Could not truncate a busy SQLite WAL") : Effect.void,
+    ),
+    Effect.catch(() => Effect.logWarning("Could not checkpoint the SQLite WAL")),
+  )
+}
 
 // Two instances over one file bootstrap the same schema, so file databases
 // share a lock per path. Each in-memory database is its own connection.

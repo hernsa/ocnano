@@ -95,9 +95,8 @@ const appAssetsPlugin: BunPlugin = {
     build.onLoad({ filter: /^ocnano-app-assets$/, namespace: "ocnano" }, () => ({
       loader: "js",
       // Embedded as a file, not a string: its bytes go into the executable once and unencoded.
-      contents: `import { readFileSync } from "node:fs"
-import archive from ${JSON.stringify(appArchive.replaceAll("\\", "/"))} with { type: "file" }
-export default () => readFileSync(archive)`,
+      contents: `import archive from ${JSON.stringify(appArchive.replaceAll("\\", "/"))} with { type: "file" }
+export default () => archive`,
     }))
   },
 }

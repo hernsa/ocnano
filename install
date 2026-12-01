@@ -1,7 +1,6 @@
 #!/usr/bin/env bash
 set -euo pipefail
 APP=ocnano
-SOURCE_APP=ocnano
 
 MUTED='\033[0;2m'
 RED='\033[0;31m'
@@ -21,8 +20,8 @@ Options:
         --no-modify-path    Don't modify shell config files (.zshrc, .bashrc, etc.)
 
 Examples:
-    curl -fsSL https://opencode.ai/v2/install | bash
-    curl -fsSL https://opencode.ai/v2/install | bash -s -- --version 0.0.0-beta-17236
+    ./install
+    ./install --version 0.0.0-beta-17236
     ./install --binary /path/to/ocnano
 EOF
 }
@@ -176,28 +175,25 @@ else
 
     package_scope="@ocnano"
     if [ -z "$requested_version" ]; then
-        metadata=$(curl -fsSL https://opencode.ai/update/api/latest/cli/npm || true)
-        specific_version=$(echo "$metadata" | sed -n 's/.*"version":"\([^"]*\)".*/\1/p')
-        package=$(echo "$metadata" | sed -n 's/.*"package":"\([^"]*\)".*/\1/p')
-
-        if [ -z "$specific_version" ] || [ -z "$package" ]; then
-            echo -e "${RED}Failed to fetch version information${NC}"
+        metadata=$(curl -fsSL "https://registry.npmjs.org/-/package/$package_scope%2fcli/dist-tags" || true)
+        specific_version=$(printf '%s' "$metadata" | sed -n 's/.*"latest"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p')
+        if [ -z "$specific_version" ]; then
+            echo -e "${RED}No OC Nano CLI release is available. Build OC Nano and use --binary.${NC}"
             exit 1
         fi
-        package_scope="${package%/cli}"
     else
         # Strip leading 'v' if present
         requested_version="${requested_version#v}"
         specific_version=$requested_version
     fi
 
+    if [[ ! "$specific_version" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]]; then
+        echo -e "${RED}Invalid OC Nano version: $specific_version${NC}"
+        exit 1
+    fi
+
     package_name="$package_scope/cli-$target"
     http_status=$(curl -s -o /dev/null -w "%{http_code}" "https://registry.npmjs.org/$package_scope%2fcli-$target/$specific_version" || true)
-    # Older clients install the minimum release before they can migrate package names.
-    if [ "$http_status" = "404" ] && [ -n "$requested_version" ]; then
-        package_name="@opencode-ai/cli-$target"
-        http_status=$(curl -s -o /dev/null -w "%{http_code}" "https://registry.npmjs.org/@opencode-ai%2fcli-$target/$specific_version" || true)
-    fi
     if [ "$http_status" = "404" ]; then
         echo -e "${RED}Error: Version ${specific_version} is not available for $target${NC}"
         echo -e "${MUTED}Available versions: https://www.npmjs.com/package/$package_name?activeTab=versions${NC}"
@@ -210,9 +206,9 @@ else
 
     filename="cli-$target-$specific_version.tgz"
     url="https://registry.npmjs.org/$package_name/-/$filename"
-    binary_name="$SOURCE_APP"
+    binary_name="$APP"
     if [ "$os" = "windows" ]; then
-        binary_name="$SOURCE_APP.exe"
+        binary_name="$APP.exe"
     fi
 fi
 
@@ -304,10 +300,10 @@ download_with_progress() {
     return $ret
 }
 
-download_and_install() {
+download_and_install() (
     print_message info "\n${MUTED}Installing ${NC}$APP ${MUTED}version: ${NC}$specific_version"
-    local tmp_dir="${TMPDIR:-/tmp}/ocnano_install_$$"
-    mkdir -p "$tmp_dir"
+    tmp_dir=$(mktemp -d "${TMPDIR:-/tmp}/ocnano-install.XXXXXXXX")
+    trap 'rm -rf -- "$tmp_dir"' EXIT
 
     if [[ "$os" == "windows" ]] || ! [ -t 2 ] || ! download_with_progress "$url" "$tmp_dir/$filename"; then
         # Fallback to standard curl on Windows, non-TTY environments, or if custom progress fails
@@ -322,15 +318,11 @@ download_and_install() {
         fi
     fi
 
-    tar -xzf "$tmp_dir/$filename" -C "$tmp_dir"
-    local installed_binary="$APP"
-    if [ "$os" = "windows" ]; then
-        installed_binary="$APP.exe"
-    fi
-    mv "$tmp_dir/package/bin/$binary_name" "$INSTALL_DIR/$installed_binary"
-    chmod 755 "$INSTALL_DIR/$installed_binary"
-    rm -rf "$tmp_dir"
-}
+    tar -xOzf "$tmp_dir/$filename" "package/bin/$binary_name" > "$tmp_dir/$binary_name"
+    test -s "$tmp_dir/$binary_name"
+    chmod 755 "$tmp_dir/$binary_name"
+    mv "$tmp_dir/$binary_name" "$INSTALL_DIR/$binary_name"
+)
 
 install_from_binary() {
     print_message info "\n${MUTED}Installing ${NC}$APP ${MUTED}from: ${NC}$binary_path"
@@ -487,6 +479,6 @@ fi
 echo -e "cd <project>  ${MUTED}# Open directory${NC}"
 echo -e "ocnano      ${MUTED}# Run command${NC}"
 echo -e ""
-echo -e "${MUTED}For more information visit ${NC}https://opencode.ai/docs"
+echo -e "${MUTED}For more information visit ${NC}https://github.com/hernsa/ocnano"
 echo -e ""
 echo -e ""

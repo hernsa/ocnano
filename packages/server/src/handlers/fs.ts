@@ -55,7 +55,9 @@ export const FileSystemHandler = HttpApiBuilder.group(Api, "server.fs", (handler
         response(
           Effect.gen(function* () {
             const fs = yield* FileSystem.Service
-            return yield* fs.write({ path: ctx.query.path, data: ctx.payload })
+            return yield* fs.write({ path: ctx.query.path, data: ctx.payload }).pipe(
+              Effect.mapError((error) => new FileNotFoundError({ path: error.path, message: "Invalid write destination" })),
+            )
           }),
         ),
       )

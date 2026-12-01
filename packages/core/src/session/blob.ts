@@ -20,7 +20,7 @@ type MessageRow = typeof SessionMessageTable.$inferSelect
 type InboxRow = typeof SessionInboxTable.$inferSelect
 type Part = Extract<MessageRow["data"], { readonly content: unknown }>["content"][number]
 /** Base64 bytes by blob hash. */
-type Blobs = ReadonlyMap<string, string>
+type Blobs = ReadonlyMap<string, string | undefined>
 
 const isFileRef = Schema.is(SessionStored.FileRef)
 const isToolFileRef = Schema.is(SessionStored.ToolFileRef)
@@ -103,9 +103,12 @@ function rewriteInbox(row: InboxRow, file: (file: SessionStored.File) => Session
   return { ...row, payload: { ...payload, files: payload.files.map(file) } }
 }
 
+// A single blob can exceed this size. Read it alone so that raw bytes for other blobs do not overlap it.
+const RAW_BLOB_BATCH_BYTES = 8 * 1024 * 1024
+
 const load = Effect.fnUntraced(function* (db: DatabaseService, hashes: ReadonlySet<string>) {
   const blobs = new Map<string, string>()
-  for (const batch of DatabaseBatch.batches([...hashes], 1)) {
+  const loadBatch = Effect.fnUntraced(function* (batch: string[]) {
     const found = yield* db
       .select({ hash: BlobTable.hash, data: BlobTable.data })
       .from(BlobTable)
@@ -113,6 +116,32 @@ const load = Effect.fnUntraced(function* (db: DatabaseService, hashes: ReadonlyS
       .all()
       .pipe(Effect.orDie)
     for (const blob of found) blobs.set(blob.hash, view(blob.data).toString("base64"))
+  })
+  for (const hashesBatch of DatabaseBatch.batches([...hashes], 1)) {
+    if (hashesBatch.length === 1) {
+      yield* loadBatch(hashesBatch)
+      continue
+    }
+    // SQLite reads BLOB lengths without materializing the contents. This bounds the temporary raw
+    // batch while the resulting base64 strings stay alive for the caller.
+    const lengths = yield* db
+      .select({ hash: BlobTable.hash, bytes: sql<number>`length(${BlobTable.data})` })
+      .from(BlobTable)
+      .where(inArray(BlobTable.hash, hashesBatch))
+      .all()
+      .pipe(Effect.orDie)
+    let batch: string[] = []
+    let bytes = 0
+    for (const blob of lengths) {
+      if (batch.length > 0 && bytes + blob.bytes > RAW_BLOB_BATCH_BYTES) {
+        yield* loadBatch(batch)
+        batch = []
+        bytes = 0
+      }
+      batch.push(blob.hash)
+      bytes += blob.bytes
+    }
+    if (batch.length > 0) yield* loadBatch(batch)
   }
   return blobs
 })
@@ -121,11 +150,19 @@ const view = (data: Uint8Array) =>
   Buffer.isBuffer(data) ? data : Buffer.from(data.buffer, data.byteOffset, data.byteLength)
 
 /** Restores inline media for the refs in `session_message` rows. Rows without refs are returned untouched. */
-export const hydrate = Effect.fnUntraced(function* (db: DatabaseService, rows: ReadonlyArray<MessageRow>) {
+export const hydrate = Effect.fnUntraced(function* (
+  db: DatabaseService,
+  rows: ReadonlyArray<MessageRow>,
+  /** A single read transaction can reuse encoded payloads (and remember missing ones) across pages. */
+  previous?: Map<string, string | undefined>,
+) {
   const hashes = new Set<string>()
   for (const row of rows) collect(row.data, hashes)
   if (hashes.size === 0) return rows
-  const blobs = yield* load(db, hashes)
+  if (previous) for (const hash of hashes) if (previous.has(hash)) hashes.delete(hash)
+  const loaded = yield* load(db, hashes)
+  if (previous) for (const hash of hashes) previous.set(hash, loaded.get(hash))
+  const blobs = previous ?? loaded
   return rows.map((row) =>
     rewriteMessage(
       row,

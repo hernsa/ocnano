@@ -124,6 +124,46 @@ const richSnapshot = (name = "Acme") => {
 }
 
 describe("ModelsDevPlugin", () => {
+  isolated.effect("provider discovery stays lazy until its models are needed, across Locations", () =>
+    Effect.gen(function* () {
+      const { providerID, modelID, snapshot } = richSnapshot()
+      const data = snapshot[0]
+      let reads = 0
+      const catalog: readonly ModelsDev.Snapshot[] = [
+        {
+          info: data.info,
+          environment: data.environment,
+          get models() {
+            reads++
+            return data.models
+          },
+        },
+      ]
+      const source = ModelsDev.Service.of({ get: () => Effect.succeed(catalog), refresh: () => Effect.void })
+      const first = yield* owner
+      const second = yield* owner
+      for (const each of [first, second]) {
+        yield* ModelsDevPlugin.effect(each.host).pipe(
+          Effect.provideService(ModelsDev.Service, source),
+          Effect.provideContext(each.context),
+        )
+        expect(yield* each.providers.get(providerID)).toMatchObject({ id: providerID, name: data.info.name })
+        expect((yield* each.providers.available()).some((provider) => provider.id === providerID)).toBe(false)
+      }
+
+      const index = required((yield* first.providers.snapshot()).records.get(providerID)).models
+      expect(required((yield* second.providers.snapshot()).records.get(providerID)).models).toBe(index)
+      expect(reads).toBe(0)
+
+      yield* activate(first.providers)
+      expect(yield* first.models.get(providerID, modelID)).toMatchObject({ id: modelID, providerID })
+      expect(index.get(modelID)).toBe(data.models[0])
+      expect(reads).toBe(1)
+      expect(yield* second.models.get(providerID, modelID)).toBeUndefined()
+      expect(reads).toBe(1)
+    }),
+  )
+
   isolated.effect("shares definitions between Locations while provider and model edits own their copies", () =>
     Effect.gen(function* () {
       const { providerID, modelID, snapshot } = richSnapshot()

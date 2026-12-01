@@ -50,6 +50,18 @@ describe("FileSystem", () => {
     ),
   )
 
+  it.live("creates nested files and replaces their contents through a verified handle", () =>
+    withTmp((directory) =>
+      Effect.gen(function* () {
+        const service = yield* FileSystem.Service
+        const file = path.join("nested", "file.txt")
+        yield* service.write({ path: file, data: Buffer.from("original") })
+        yield* service.write({ path: file, data: Buffer.from("new") })
+        expect(yield* Effect.promise(() => fs.readFile(path.join(directory, file), "utf8"))).toBe("new")
+      }).pipe(provide(directory)),
+    ),
+  )
+
   it.live("lists direct children", () =>
     withTmp((directory) =>
       Effect.gen(function* () {
@@ -191,7 +203,7 @@ describe("FileSystem", () => {
         yield* Effect.promise(() => fs.mkdir(real))
         yield* Effect.promise(() => fs.writeFile(path.join(real, "file.txt"), "linked"))
         const link = path.join(directory, "link")
-        yield* Effect.promise(() => fs.symlink(real, link))
+        yield* Effect.promise(() => fs.symlink(real, link, process.platform === "win32" ? "junction" : "dir"))
         // Reads resolve through the symlink only because boot canonicalized
         // the location root to the real directory.
         const read = yield* FileSystem.Service.pipe(

@@ -8,6 +8,7 @@ import { mkdtemp, rm, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import path from "node:path"
 import { brotliCompressSync } from "node:zlib"
+import { AppArchive } from "../src/app-archive"
 import { WebUi } from "../src/services/web-ui"
 import { it } from "../../core/test/lib/effect"
 
@@ -90,15 +91,26 @@ describe("web UI", () => {
     }).pipe(Effect.provide(NodeFileSystem.layer)),
   )
 
-  test("sends embedded brotli bytes as they are to browsers that accept them", async () => {
+  test("sends asynchronously read brotli bytes as they are to browsers that accept them", async () => {
     const script = "console.log('compressed')".repeat(50)
     const html = "<html><body>compressed</body></html>"
-    const brotli = { "_assets/app.js": brotliCompressSync(script), "index.html": brotliCompressSync(html) }
+    const compressedScript = brotliCompressSync(script)
+    let reads = 0
+    const brotli = {
+      get "_assets/app.js"() {
+        reads++
+        return Promise.resolve(compressedScript)
+      },
+      "index.html": Promise.resolve(brotliCompressSync(html)),
+    }
 
     await Effect.runPromise(
       Effect.scoped(
         Effect.gen(function* () {
-          const transform = yield* WebUi.handler({ assets: { "_assets/app.js": script, "index.html": html }, brotli })
+          const transform = yield* WebUi.handler({
+            assets: { "_assets/app.js": Promise.resolve(script), "index.html": Promise.resolve(html) },
+            brotli,
+          })
           const http = yield* NodeHttpServer.make(createServer, { host: "127.0.0.1", port: 0 })
           yield* http.serve(transform(Effect.succeed(HttpServerResponse.empty({ status: 404 }))))
           const origin = HttpServer.formatAddress(http.address)
@@ -115,7 +127,7 @@ describe("web UI", () => {
           expect(encoded.headers.get("content-encoding")).toBe("br")
           expect(encoded.headers.get("vary")).toBe("accept-encoding")
           expect(encoded.headers.get("content-type")).toContain("javascript")
-          expect(encoded.body).toEqual(new Uint8Array(brotli["_assets/app.js"]))
+          expect(encoded.body).toEqual(new Uint8Array(compressedScript))
 
           yield* Effect.forEach(["gzip", "br;q=0"], (encoding) =>
             Effect.gen(function* () {
@@ -129,6 +141,30 @@ describe("web UI", () => {
           const page = yield* get("/", "br")
           expect(page.headers.get("content-encoding")).toBeNull()
           expect(new TextDecoder().decode(page.body)).toBe(html)
+          expect(reads).toBe(1)
+        }),
+      ).pipe(Effect.provide(NodeFileSystem.layer)),
+    )
+  })
+
+  test("handles an absent or truncated archive asset on the request", async () => {
+    const archive = path.join(root, "truncated.bin")
+    const bytes = AppArchive.encode([["_assets/app.js", brotliCompressSync("console.log('first')")]])
+    await writeFile(archive, bytes)
+    const brotli = await AppArchive.read(archive)
+    await writeFile(archive, bytes.subarray(0, bytes.length - 1))
+
+    await Effect.runPromise(
+      Effect.scoped(
+        Effect.gen(function* () {
+          const transform = yield* WebUi.handler({ assets: { "index.html": "<html></html>" }, brotli })
+          const http = yield* NodeHttpServer.make(createServer, { host: "127.0.0.1", port: 0 })
+          yield* http.serve(transform(Effect.succeed(HttpServerResponse.empty({ status: 404 }))))
+          const origin = HttpServer.formatAddress(http.address)
+          const get = (key: string) =>
+            Effect.promise(() => fetch(`${origin}/_assets/${key}`, { headers: { "accept-encoding": "br" } }))
+          expect((yield* get("missing.js")).status).toBe(404)
+          expect((yield* get("app.js")).status).toBe(500)
         }),
       ).pipe(Effect.provide(NodeFileSystem.layer)),
     )

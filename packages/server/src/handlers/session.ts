@@ -108,13 +108,10 @@ export const SessionHandler = HttpApiBuilder.group(Api, "server.session", (handl
           if (requested !== undefined && ctx.payload.parentID === undefined) {
             // The directory is where the session works, so it has to be a real directory
             // on this machine. A path that is not one fails here, with the reason.
-            const info = yield* Effect.promise(() => stat(requested.directory)).pipe(
-              Effect.catch(() =>
-                Effect.fail(
-                  new InvalidRequestError({ message: `Directory does not exist: ${requested.directory}` }),
-                ),
-              ),
-            )
+            const info = yield* Effect.tryPromise({
+              try: () => stat(requested.directory),
+              catch: () => new InvalidRequestError({ message: `Cannot access directory: ${requested.directory}` }),
+            })
             if (!info.isDirectory())
               return yield* new InvalidRequestError({ message: `Not a directory: ${requested.directory}` })
           }
