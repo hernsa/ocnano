@@ -6,10 +6,12 @@ import { ServerFetch } from "../src/fetch"
 
 const SessionResponse = Schema.Struct({ data: Schema.toEncoded(Session.Info) })
 const SessionsResponse = Schema.Struct({ data: Schema.Array(Schema.toEncoded(Session.Info)) })
+const authorization = `Basic ${btoa("ocnano:test-password")}`
 
 it.live("creates a child at its parent's location and lists it under the parent", () =>
   Effect.gen(function* () {
     const handler = yield* ServerFetch.make({
+      password: "test-password",
       app: { version: "test" },
       database: { path: ":memory:" },
       fs: { filewatcher: false },
@@ -19,7 +21,7 @@ it.live("creates a child at its parent's location and lists it under the parent"
         const response = await handler(
           new Request("http://ocnano.local/api/session", {
             method: "POST",
-            headers: { "content-type": "application/json" },
+            headers: { "content-type": "application/json", authorization },
             body: JSON.stringify(body),
           }),
         )
@@ -29,7 +31,7 @@ it.live("creates a child at its parent's location and lists it under the parent"
     const parent = yield* create({ title: "Parent" })
     const child = yield* create({ parentID: parent.id, title: "Child", location: { directory: "/unused" } })
     const response = yield* Effect.promise(() =>
-      handler(new Request(`http://ocnano.local/api/session?parentID=${parent.id}`)),
+      handler(new Request(`http://ocnano.local/api/session?parentID=${parent.id}`, { headers: { authorization } })),
     )
     expect(response.status).toBe(200)
     const children = Schema.decodeUnknownSync(SessionsResponse)(yield* Effect.promise(() => response.json()))
@@ -42,6 +44,7 @@ it.live("creates a child at its parent's location and lists it under the parent"
 it.live("returns not found when creating a child of a missing session", () =>
   Effect.gen(function* () {
     const handler = yield* ServerFetch.make({
+      password: "test-password",
       app: { version: "test" },
       database: { path: ":memory:" },
       fs: { filewatcher: false },
@@ -51,7 +54,7 @@ it.live("returns not found when creating a child of a missing session", () =>
       handler(
         new Request("http://ocnano.local/api/session", {
           method: "POST",
-          headers: { "content-type": "application/json" },
+          headers: { "content-type": "application/json", authorization },
           body: JSON.stringify({ parentID, title: "Child" }),
         }),
       ),
