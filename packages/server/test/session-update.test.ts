@@ -9,6 +9,7 @@ const SessionsResponse = Schema.Struct({ data: Schema.Array(Schema.toEncoded(Ses
 
 const makeRequest = Effect.fn(function* () {
   const handler = yield* ServerFetch.make({
+    password: "test-password",
     app: { version: "test" },
     database: { path: ":memory:" },
     fs: { filewatcher: false },
@@ -19,7 +20,10 @@ const makeRequest = Effect.fn(function* () {
       const response = await handler(
         new Request(`http://ocnano.local${path}`, {
           method,
-          headers: { "content-type": "application/json" },
+          headers: {
+            "content-type": "application/json",
+            authorization: `Basic ${btoa("ocnano:test-password")}`,
+          },
           body: body === undefined ? undefined : JSON.stringify(body),
         }),
       )

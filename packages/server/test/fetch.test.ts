@@ -237,12 +237,12 @@ it.live("activates credentials through the HttpApi", () =>
   }),
 )
 
-it.live("serves unauthenticated and answers CORS preflight when no password is configured", () =>
+it.live("requires authentication and answers CORS preflight when no password is configured", () =>
   Effect.gen(function* () {
     const handler = yield* ServerFetch.make(options)
 
     const response = yield* Effect.promise(() => handler(new Request("http://ocnano.local/api/info")))
-    expect(response.status).toBe(200)
+    expect(response.status).toBe(401)
 
     const preflight = yield* Effect.promise(() =>
       handler(
