@@ -17,6 +17,11 @@ describe("architect cover patterns", () => {
     expect(resolvePattern("[1,2]")).toBeUndefined()
   })
 
+  test("the saved OC Nano grid id resolves to the named preset", () => {
+    expect(resolvePattern("ocnano-grid")).toEqual(resolvePattern("oc-nano-grid"))
+    expect(resolvePattern("ocnano-grid")).toBeDefined()
+  })
+
   test("the aligned grid matches the playground: 73 columns on a 2.494097mm pitch", () => {
     const params = resolvePattern("aligned-grid")
     if (!params || params === "grid") throw new Error("aligned-grid is missing")

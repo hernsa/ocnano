@@ -32,8 +32,8 @@ export interface BootOptions {
  * the application layer.
  *
  * Auth follows `createRoutes` semantics: `options.password` enforces Basic auth; omitting it
- * serves unauthenticated, so an embedder without a password must front the handler with its own
- * access control.
+ * generates a password and logs it. Embedders should supply a password they can distribute
+ * securely instead of relying on the generated default.
  *
  * Sessions whose execution claim was never released resume once the layer is built, exactly as
  * the Node server process does: a runtime that dies without teardown — an evicted Durable

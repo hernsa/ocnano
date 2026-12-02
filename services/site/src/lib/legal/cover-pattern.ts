@@ -39,6 +39,9 @@ export const coverPatterns = new Map<string, { name: string; params: Partial<Pat
   ),
 ])
 
+const ocNanoGrid = coverPatterns.get("oc-nano-grid")
+if (ocNanoGrid) coverPatterns.set("ocnano-grid", ocNanoGrid)
+
 export const patternName = (id: ArchitectPattern) =>
   id === "grid" ? "Grid (current c3)" : (coverPatterns.get(id)?.name ?? id)
 

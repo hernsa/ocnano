@@ -330,8 +330,6 @@ export const content = {
     hero: { copy: { text: "エージェント用ルール", copied: "コピーしました" } },
     naming: {
       title: "表記",
-      body: "OC Nanoは、大文字のOと大文字のCを使って1語で書きます。Opencode、Open Code、OC Nano AI、Open-Codeとは書きません。",
-      code: "小文字の `ocnano` は、`ocnano-figma` や `@acme/ocnano-plugin` のように、コードとパッケージ名でのみ使います。",
     },
     families: {
       logo: {

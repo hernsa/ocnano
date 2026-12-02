@@ -8,4 +8,9 @@ for (const locale of LOCALES.slice(1) as Exclude<(typeof LOCALES)[number], "en">
   test(`${locale} matches the English keys, params, link ids and code spans`, async () => {
     expect((await checkLocale(locale)).errors).toEqual([])
   })
+
+  test(`${locale} falls back to current brand naming guidance`, async () => {
+    const { content } = await import(`../src/i18n/content/${locale}.ts`)
+    expect(content.brand?.naming?.body).toBeUndefined()
+  })
 }

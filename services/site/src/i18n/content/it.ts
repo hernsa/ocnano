@@ -451,8 +451,6 @@ export const content = {
     },
     naming: {
       title: "Nome",
-      body: "Scrivi OC Nano come una sola parola, con la O e la C maiuscole. Non scrivere Opencode, Open Code, OC Nano AI o Open-Code.",
-      code: "Usa `ocnano` in minuscolo solo nel codice e nei nomi dei pacchetti, come `ocnano-figma` o `@acme/ocnano-plugin`.",
     },
     families: {
       logo: {
