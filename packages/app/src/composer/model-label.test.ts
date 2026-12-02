@@ -23,18 +23,18 @@ function label(labels: ReturnType<typeof composerModelLabels>, providerID: strin
   return labels.get(composerModelLabelKey(providerID, modelID))
 }
 
-const root = provider("ocnano", "Anomaly / OC Nano", { integrationID: "ocnano", models: [] })
+const root = provider("opencode", "Anomaly / OC Nano", { integrationID: "ocnano", models: [] })
 
 const managed = provider("console-openai", "Anomaly / OpenAI", { integrationID: "ocnano", canonical: "openai" })
 
 test.each([
-  provider("ocnano", "Anomaly / OC Nano", { integrationID: "ocnano" }),
-  provider("ocnano", "OC Nano"),
+  provider("opencode", "Anomaly / OC Nano", { integrationID: "ocnano" }),
+  provider("opencode", "OC Nano"),
 ])("omits native provider $name", (native) => {
   const all = catalog(native)
 
-  expect(composerProviderName("ocnano", all)).toBeUndefined()
-  expect(label(composerModelLabels(all), "ocnano", "m")).toEqual({ provider: undefined, model: "Model" })
+  expect(composerProviderName("opencode", all)).toBeUndefined()
+  expect(label(composerModelLabels(all), "opencode", "m")).toEqual({ provider: undefined, model: "Model" })
 })
 
 test.each([

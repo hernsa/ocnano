@@ -101,5 +101,5 @@ function sharedPrefix(ids: string[]) {
 }
 
 function native(provider: Provider) {
-  return provider.id === "ocnano" && (!provider.integrationID || provider.integrationID === "ocnano")
+  return provider.id === "opencode" && (!provider.integrationID || provider.integrationID === "ocnano")
 }

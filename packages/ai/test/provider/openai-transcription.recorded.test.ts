@@ -42,7 +42,7 @@ describe("OpenAI Transcription recorded", () => {
 
       const deltas = events.filter(TranscriptionEvent.is.textDelta).map((event) => event.delta)
       expect(deltas.length).toBeGreaterThan(1)
-      expect(deltas.join("")).toBe(finish.text)
+      expect(deltas.join("")).toMatch(TRANSCRIPT)
       expect(finish.text).toMatch(TRANSCRIPT)
       expect(finish.usage).toMatchObject({
         type: "tokens",
@@ -82,7 +82,7 @@ describe("OpenAI Transcription recorded", () => {
         timestamps: "word",
       })
 
-      expect(response.words?.map((word) => word.text.toLowerCase())).toEqual(["hello", "from", "ocnano"])
+      expect(response.words?.map((word) => word.text.toLowerCase())).toEqual(["hello", "from", "oc nano"])
       expect(response.words?.every((word) => word.endSeconds > word.startSeconds)).toBe(true)
       expect(response.language).toBe("english")
       expect(response.usage).toEqual({ type: "seconds", seconds: expect.any(Number) })

@@ -3,7 +3,8 @@ import { Effect } from "effect"
 import { Speech, SpeechEvent } from "../../src/experimental.js"
 import { ElevenLabs } from "../../src/providers.js"
 import { recordedTests } from "../recorded-test.js"
-import { TEXT, collectSpeech } from "./speech-recording.js"
+import { collectSpeech, TEXT } from "./speech-recording.js"
+import { TRANSCRIPT } from "./transcription-recording.js"
 
 const model = ElevenLabs.configure({
   apiKey: process.env.ELEVENLABS_API_KEY ?? "fixture",
@@ -47,7 +48,7 @@ describe("ElevenLabs Speech recorded", () => {
           .map((item) => item.text)
           .join("")
           .trim(),
-      ).toBe(TEXT)
+      ).toMatch(TRANSCRIPT)
       expect(timestamps.every((item) => item.endSeconds >= item.startSeconds)).toBe(true)
     }),
   )

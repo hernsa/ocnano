@@ -22,9 +22,10 @@ export function pickerPlugin() {
       return plugin.resolveId(id === client ? "virtual:vite-ocnano-picker/client" : id)
     },
     configureServer(server: Parameters<typeof plugin.configureServer>[0]) {
-      server.middlewares.use(client, (_request, response) => {
+      server.middlewares.use(client, async (_request, response) => {
         response.setHeader("content-type", "text/javascript")
-        response.end(plugin.load(plugin.resolveId("virtual:vite-ocnano-picker/client")!))
+        const content = await plugin.load("\0virtual:vite-opencode-picker/client")
+        response.end(content!)
       })
       plugin.configureServer(server)
     },
