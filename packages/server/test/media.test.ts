@@ -80,7 +80,11 @@ const client = (handler: (request: Request) => Promise<Response>, capabilities?:
   OcNano.make({
     baseUrl: "http://ocnano.local",
     ...(capabilities === undefined ? {} : { headers: { "X-OcNano-Capabilities": capabilities } }),
-    fetch: Object.assign((input: string | URL | Request, init?: RequestInit) => handler(new Request(input, { ...init, headers: { ...init?.headers, authorization } })), {
+    fetch: Object.assign((input: string | URL | Request, init?: RequestInit) => {
+      const headers = new Headers(init?.headers)
+      headers.set("authorization", authorization)
+      return handler(new Request(input, { ...init, headers }))
+    }, {
       preconnect: fetch.preconnect,
     }),
   })
@@ -298,6 +302,7 @@ it.live("follows experimental.media_blob from the session's project config and s
       // The flag lives only in the project's config; the server's cwd and global config leave it off.
       const handler = yield* ServerFetch.make({
         app: { version: "test" },
+        password: "secret",
         database: { path: database },
         config: { directory: global, project: true, claude: false },
         models: { fetch: false },

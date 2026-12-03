@@ -14,7 +14,11 @@ const authorization = `Basic ${btoa("ocnano:secret")}`
 const client = (handler: (request: Request) => Promise<Response>) =>
   OcNano.make({
     baseUrl: "http://ocnano.local",
-    fetch: Object.assign((input: string | URL | Request, init?: RequestInit) => handler(new Request(input, { ...init, headers: { ...init?.headers, authorization } })), {
+    fetch: Object.assign((input: string | URL | Request, init?: RequestInit) => {
+      const headers = new Headers(init?.headers)
+      headers.set("authorization", authorization)
+      return handler(new Request(input, { ...init, headers }))
+    }, {
       preconnect: fetch.preconnect,
     }),
   })
@@ -104,7 +108,7 @@ it.live("manages schedules through the experimental API when enabled and honors 
         until: { run: "printf ready" },
         prompt: "ready now",
       })
-      expect(matched).toMatchObject({
+      expect(matched.data).toMatchObject({
         status: "done",
         lastOutcome: "fired",
         lastOutput: "ready",
