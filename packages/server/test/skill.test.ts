@@ -6,6 +6,8 @@ import { tmpdir } from "../../core/test/fixture/tmpdir"
 import { it } from "../../core/test/lib/effect"
 import { serveRoutes } from "./fixture/routes"
 
+const authorization = `Basic ${btoa("ocnano:secret")}`
+
 it.live("lists configured skills", () =>
   Effect.gen(function* () {
     const tmp = yield* Effect.acquireDisposable(Effect.promise(() => tmpdir("ocnano-skill-endpoint-")))
@@ -20,6 +22,7 @@ it.live("lists configured skills", () =>
       fs.writeFile(path.join(tmp.path, "ocnano.json"), JSON.stringify({ skills: [path.join(tmp.path, "skills")] })),
     )
     const server = yield* serveRoutes({
+      password: "secret",
       database: { path: ":memory:" },
       config: { directory: tmp.path },
       fs: { filewatcher: false },
@@ -28,7 +31,7 @@ it.live("lists configured skills", () =>
     yield* server.pluginsLoaded(tmp.path)
     const url = new URL("/api/skill", "http://ocnano.local")
     url.searchParams.set("location[directory]", tmp.path)
-    const response = yield* Effect.promise(() => server.fetch(url))
+    const response = yield* Effect.promise(() => server.fetch(url, { headers: { authorization } }))
 
     expect(response.status).toBe(200)
     const body: unknown = yield* Effect.promise(() => response.json())

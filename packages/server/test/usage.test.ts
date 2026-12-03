@@ -9,6 +9,8 @@ import { tmpdir } from "../../core/test/fixture/tmpdir"
 import { it } from "../../core/test/lib/effect"
 import { ServerFetch } from "../src/fetch"
 
+const authorization = `Basic ${btoa("ocnano:secret")}`
+
 /** Requests a location's usage limits from a server whose UsageLimits answers with `get`. */
 const request = (get: UsageLimits.Interface["get"]) =>
   Effect.gen(function* () {
@@ -21,6 +23,7 @@ const request = (get: UsageLimits.Interface["get"]) =>
         config: { directory: global },
         fs: { filewatcher: false },
         models: { fetch: false },
+        password: "secret",
       },
       {
         overrides: [
@@ -36,7 +39,7 @@ const request = (get: UsageLimits.Interface["get"]) =>
     )
     const url = new URL("/api/experimental/usage/limits", "http://ocnano.local")
     url.searchParams.set("location[directory]", tmp.path)
-    const response = yield* Effect.promise(() => handler(new Request(url)))
+    const response = yield* Effect.promise(() => handler(new Request(url, { headers: { authorization } })))
     return { status: response.status, body: yield* Effect.promise(() => response.json()) }
   })
 

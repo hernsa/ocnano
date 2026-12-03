@@ -11,8 +11,11 @@ import { tmpdir } from "../../core/test/fixture/tmpdir"
 import { it } from "../../core/test/lib/effect"
 import { ServerFetch } from "../src/fetch"
 
+const authorization = `Basic ${btoa("ocnano:secret")}`
+
 const options = {
   app: { version: "test-version" },
+  password: "secret",
   database: { path: ":memory:" },
   config: { project: false },
   models: { fetch: false },
@@ -29,7 +32,7 @@ it.live("returns LocationNotFoundError for a missing folder and recovers once it
       handler(
         new Request("http://ocnano.local/api/session", {
           method: "POST",
-          headers: { "content-type": "application/json", "x-ocnano-directory": encodeURIComponent(directory) },
+          headers: { "content-type": "application/json", "x-ocnano-directory": encodeURIComponent(directory), authorization },
           body: JSON.stringify({ location: { directory } }),
         }),
       ),
@@ -48,7 +51,7 @@ it.live("returns LocationNotFoundError for a missing folder and recovers once it
       const response = yield* Effect.promise(() =>
         handler(
           new Request(`http://ocnano.local${endpoint}`, {
-            headers: { "x-ocnano-directory": encodeURIComponent(directory) },
+            headers: { "x-ocnano-directory": encodeURIComponent(directory), authorization },
           }),
         ),
       )
@@ -63,7 +66,7 @@ it.live("returns LocationNotFoundError for a missing folder and recovers once it
     const recovered = yield* Effect.promise(() =>
       handler(
         new Request("http://ocnano.local/api/model", {
-          headers: { "x-ocnano-directory": encodeURIComponent(directory) },
+          headers: { "x-ocnano-directory": encodeURIComponent(directory), authorization },
         }),
       ),
     )
@@ -82,7 +85,7 @@ it.live("manages a session whose directory was deleted", () =>
         handler(
           new Request(`http://ocnano.local${endpoint}`, {
             method,
-            headers: { "content-type": "application/json" },
+            headers: { "content-type": "application/json", authorization },
             body: body === undefined ? undefined : JSON.stringify(body),
           }),
         ),
@@ -177,7 +180,9 @@ const connectOpenAI = (handler: Handler) =>
   Effect.gen(function* () {
     // Catalog endpoints no longer wait for plugin initialization.
     yield* Effect.gen(function* () {
-      const response = yield* Effect.promise(() => handler(new Request("http://ocnano.local/api/integration")))
+      const response = yield* Effect.promise(() =>
+        handler(new Request("http://ocnano.local/api/integration", { headers: { authorization } }))
+      )
       expect(response.status).toBe(200)
       const body = Schema.decodeUnknownSync(Schema.Struct({ data: Schema.Array(Integration.Info) }))(
         yield* Effect.promise(() => response.json()),
@@ -196,7 +201,7 @@ const connectOpenAI = (handler: Handler) =>
       handler(
         new Request("http://ocnano.local/api/integration/openai/connect/oauth", {
           method: "POST",
-          headers: { "content-type": "application/json" },
+          headers: { "content-type": "application/json", authorization },
           body: JSON.stringify({ methodID: "chatgpt-browser" }),
         }),
       ),
@@ -231,7 +236,12 @@ it.live("activates credentials through the HttpApi", () =>
   Effect.gen(function* () {
     const handler = yield* ServerFetch.make(options)
     const response = yield* Effect.promise(() =>
-      handler(new Request("http://ocnano.local/api/credential/cred_missing/activate", { method: "POST" })),
+      handler(
+        new Request("http://ocnano.local/api/credential/cred_missing/activate", {
+          method: "POST",
+          headers: { authorization },
+        }),
+      ),
     )
     expect(response.status).toBe(204)
   }),
@@ -311,7 +321,7 @@ it.live("applies custom CORS origins to HTTP responses and PTY ticket checks", (
           const invalidTicket = yield* Effect.promise(() =>
             handler(
               new Request("http://ocnano.local/api/pty/pty_missing/connect?ticket=invalid&location[directory]=/tmp", {
-                headers: { origin },
+                headers: { origin, authorization },
               }),
             ),
           )
@@ -322,7 +332,7 @@ it.live("applies custom CORS origins to HTTP responses and PTY ticket checks", (
               new Request(
                 "http://ocnano.local/api/experimental/client-mcp?ticket=invalid&location[directory]=/tmp&name=tui",
                 {
-                  headers: { origin },
+                  headers: { origin, authorization },
                 },
               ),
             ),
@@ -413,12 +423,12 @@ it.live("returns 404 when a previously readable file is deleted", () =>
         const url = new URL("http://ocnano.local/api/fs/read/deleted.txt")
         url.searchParams.set("location[directory]", tmp.path)
 
-        const readable = yield* Effect.promise(() => handler(new Request(url)))
+        const readable = yield* Effect.promise(() => handler(new Request(url, { headers: { authorization } })))
         expect(readable.status).toBe(200)
         expect(yield* Effect.promise(() => readable.text())).toBe("content")
 
         yield* Effect.promise(() => fs.unlink(file))
-        const missing = yield* Effect.promise(() => handler(new Request(url)))
+        const missing = yield* Effect.promise(() => handler(new Request(url, { headers: { authorization } })))
         expect(missing.status).toBe(404)
         expect(yield* Effect.promise(() => missing.json())).toEqual({
           _tag: "FileNotFoundError",
@@ -484,7 +494,7 @@ it.live("serves the session view operation and missing-session error", () =>
       handler(
         new Request("http://ocnano.local/api/session", {
           method: "POST",
-          headers: { "content-type": "application/json" },
+          headers: { "content-type": "application/json", authorization },
           body: "{}",
         }),
       ).then((response) => response.json()),
@@ -499,7 +509,7 @@ it.live("serves the session view operation and missing-session error", () =>
       handler(
         new Request(`http://ocnano.local/api/session/${data.id}/view`, {
           method: "POST",
-          headers: { "content-type": "application/json" },
+          headers: { "content-type": "application/json", authorization },
           body: JSON.stringify({ idle: 0 }),
         }),
       ),
@@ -507,7 +517,7 @@ it.live("serves the session view operation and missing-session error", () =>
     expect(viewed.status).toBe(204)
 
     const invalid = yield* Effect.promise(() =>
-      handler(new Request(`http://ocnano.local/api/session/${data.id}/view`, { method: "POST" })),
+      handler(new Request(`http://ocnano.local/api/session/${data.id}/view`, { method: "POST", headers: { authorization } })),
     )
     expect(invalid.status).toBe(400)
 
@@ -515,7 +525,7 @@ it.live("serves the session view operation and missing-session error", () =>
       handler(
         new Request("http://ocnano.local/api/session/ses_missing_view/view", {
           method: "POST",
-          headers: { "content-type": "application/json" },
+          headers: { "content-type": "application/json", authorization },
           body: JSON.stringify({ idle: 0 }),
         }),
       ),
@@ -539,7 +549,7 @@ it.live("routes pending requests through the Session's instance", () =>
       handler(
         new Request("http://ocnano.local/api/session", {
           method: "POST",
-          headers: { "content-type": "application/json" },
+          headers: { "content-type": "application/json", authorization },
           body: "{}",
         }),
       ).then((response) => response.json()),
@@ -547,13 +557,13 @@ it.live("routes pending requests through the Session's instance", () =>
 
     const loaded = () =>
       Effect.promise(() =>
-        handler(new Request("http://ocnano.local/api/debug/location")).then(
+        handler(new Request("http://ocnano.local/api/debug/location", { headers: { authorization } })).then(
           (response) => response.json() as Promise<unknown[]>,
         ),
       )
 
     // Session routing must ignore the caller's unrelated Location.
-    const headers = { "x-ocnano-directory": encodeURIComponent(config.path) }
+    const headers = { "x-ocnano-directory": encodeURIComponent(config.path), authorization }
     expect(yield* loaded()).toEqual([])
     for (const resource of ["permission", "form"]) {
       const response = yield* Effect.promise(() =>
@@ -570,7 +580,7 @@ it.live("routes pending requests through the Session's instance", () =>
     const global = yield* Effect.promise(() =>
       handler(
         new Request("http://ocnano.local/api/session/global/form", {
-          headers: { "x-ocnano-directory": encodeURIComponent(process.cwd()) },
+          headers: { "x-ocnano-directory": encodeURIComponent(process.cwd()), authorization },
         }),
       ),
     )
@@ -605,6 +615,7 @@ it.live("routes pending requests through the Session's instance", () =>
           headers: {
             "content-type": "application/json",
             "x-ocnano-directory": encodeURIComponent(process.cwd()),
+            authorization,
           },
           body: JSON.stringify({ title: "Global form", fields: [{ key: "answer", type: "string" }] }),
         }),
@@ -615,7 +626,7 @@ it.live("routes pending requests through the Session's instance", () =>
     const globalForms = yield* Effect.promise(() =>
       handler(
         new Request("http://ocnano.local/api/session/global/form", {
-          headers: { "x-ocnano-directory": encodeURIComponent(process.cwd()) },
+          headers: { "x-ocnano-directory": encodeURIComponent(process.cwd()), authorization },
         }),
       ),
     )
@@ -624,7 +635,7 @@ it.live("routes pending requests through the Session's instance", () =>
 
     // Agent permission policy is installed by plugin activation.
     yield* Effect.gen(function* () {
-      const response = yield* Effect.promise(() => handler(new Request("http://ocnano.local/api/agent")))
+      const response = yield* Effect.promise(() => handler(new Request("http://ocnano.local/api/agent", { headers: { authorization } })))
       expect(response.status).toBe(200)
       const body = Schema.decodeUnknownSync(Schema.Struct({ data: Schema.Array(Agent.Info) }))(
         yield* Effect.promise(() => response.json()),
@@ -673,7 +684,7 @@ it.live("stays serviceable when the first request aborts", () =>
 
     const aborted = yield* Effect.promise(() => {
       const controller = new AbortController()
-      const first = handler(new Request("http://ocnano.local/api/info", { signal: controller.signal }))
+      const first = handler(new Request("http://ocnano.local/api/info", { signal: controller.signal, headers: { authorization } }))
       controller.abort()
       return first.then(
         () => "resolved" as const,
@@ -682,7 +693,7 @@ it.live("stays serviceable when the first request aborts", () =>
     })
     expect(["resolved", "rejected"]).toContain(aborted)
 
-    const second = yield* Effect.promise(() => handler(new Request("http://ocnano.local/api/info")))
+    const second = yield* Effect.promise(() => handler(new Request("http://ocnano.local/api/info", { headers: { authorization } })))
     expect(second.status).toBe(200)
   }),
 )

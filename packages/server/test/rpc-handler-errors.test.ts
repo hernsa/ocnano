@@ -9,6 +9,8 @@ import { it } from "../../core/test/lib/effect"
 import { createEmbeddedRoutes } from "../src/routes"
 import { pluginsLoaded } from "./fixture/routes"
 
+const authorization = `Basic ${btoa("ocnano:secret")}`
+
 const Broken = Rpc.define({
   id: "broken",
   methods: {
@@ -31,6 +33,7 @@ for (const method of ["handler", "schema"] as const) {
       const directory = yield* tmpdirScoped()
       const context = yield* Layer.build(
         createEmbeddedRoutes({
+          password: "secret",
           database: { path: ":memory:" },
           models: { fetch: false },
           config: { directory: directory.path, project: false, content: "{}" },
@@ -60,7 +63,7 @@ for (const method of ["handler", "schema"] as const) {
         handler(
           new Request(url, {
             method: "POST",
-            headers: { "content-type": "application/json" },
+            headers: { "content-type": "application/json", authorization },
             body: JSON.stringify({ input: "hello" }),
           }),
         ),

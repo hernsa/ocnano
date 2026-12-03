@@ -9,6 +9,8 @@ import { tmpdir } from "../../core/test/fixture/tmpdir"
 import { it } from "../../core/test/lib/effect"
 import { ServerFetch } from "../src/fetch"
 
+const authorization = `Basic ${btoa("ocnano:secret")}`
+
 const generate = makeLocationNode({
   service: Generate.Service,
   layer: Layer.effect(
@@ -50,6 +52,7 @@ it.live("uses base configuration without depending on process.cwd()", () =>
         config: { directory: global },
         fs: { filewatcher: false },
         models: { fetch: false },
+        password: "secret",
       },
       { overrides: [Generate.node.replace(generate)] },
     )
@@ -80,6 +83,7 @@ it.live("rejects unknown image and decision models and duplicate question names"
       config: { directory: tmp.path },
       fs: { filewatcher: false },
       models: { fetch: false },
+      password: "secret",
     })
     const model = { providerID: "nowhere", id: "nothing" }
     const question = { type: "predicate", name: "refund", instructions: "Is this a refund request?" }
@@ -88,7 +92,7 @@ it.live("rejects unknown image and decision models and duplicate question names"
         handler(
           new Request(`http://ocnano.local/api/experimental/generate/${path}`, {
             method: "POST",
-            headers: { "content-type": "application/json" },
+            headers: { "content-type": "application/json", authorization },
             body: JSON.stringify(body),
           }),
         ),
@@ -111,7 +115,7 @@ function request(handler: (request: Request) => Promise<Response>, url: URL) {
     handler(
       new Request(url, {
         method: "POST",
-        headers: { "content-type": "application/json" },
+        headers: { "content-type": "application/json", authorization },
         body: JSON.stringify({ prompt: "hello" }),
       }),
     ).then(async (response) => {

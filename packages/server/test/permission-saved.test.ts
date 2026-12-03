@@ -5,6 +5,8 @@ import { Effect, Schema } from "effect"
 import { it } from "../../core/test/lib/effect"
 import { ServerFetch } from "../src/fetch"
 
+const authorization = `Basic ${btoa("ocnano:secret")}`
+
 const SessionResponse = Schema.Struct({ data: Schema.toEncoded(Session.Info) })
 const AskResponse = Schema.Struct({ data: Schema.Struct({ id: Schema.String, effect: Schema.String }) })
 const SavedList = Schema.Struct({ data: Schema.Array(Schema.toEncoded(PermissionSaved.Info)) })
@@ -14,6 +16,7 @@ it.live("edits saved permissions through PATCH", () =>
   Effect.gen(function* () {
     const handler = yield* ServerFetch.make({
       app: { version: "test" },
+      password: "secret",
       database: { path: ":memory:" },
       fs: { filewatcher: false },
       models: { fetch: false },
@@ -23,7 +26,7 @@ it.live("edits saved permissions through PATCH", () =>
         const response = await handler(
           new Request(`http://ocnano.local${path}`, {
             method,
-            headers: { "content-type": "application/json" },
+            headers: { "content-type": "application/json", authorization },
             body: body === undefined ? undefined : JSON.stringify(body),
           }),
         )

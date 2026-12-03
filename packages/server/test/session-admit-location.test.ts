@@ -19,6 +19,8 @@ import { tmpdirScoped } from "../../core/test/fixture/tmpdir"
 import { it } from "../../core/test/lib/effect"
 import { createEmbeddedRoutes } from "../src/routes"
 
+const authorization = `Basic ${btoa("ocnano:secret")}`
+
 it.live("admits synthetic messages and compaction requests without booting or requiring the session Location", () =>
   Effect.gen(function* () {
     const activeDir = yield* tmpdirScoped()
@@ -41,7 +43,7 @@ it.live("admits synthetic messages and compaction requests without booting or re
     ]
 
     const context = yield* Layer.build(
-      createEmbeddedRoutes({}, replacements).pipe(Layer.provide(HttpServer.layerServices)),
+      createEmbeddedRoutes({ password: "secret" }, replacements).pipe(Layer.provide(HttpServer.layerServices)),
     )
     const sessions = Context.get(context, Session.Service)
     const locations = Context.get(context, LocationServiceMap.Service)
@@ -54,7 +56,7 @@ it.live("admits synthetic messages and compaction requests without booting or re
         handler(
           new Request(`http://ocnano.local${route}`, {
             method: "POST",
-            headers: { "content-type": "application/json" },
+            headers: { "content-type": "application/json", authorization },
             body: JSON.stringify(body),
           }),
         ),

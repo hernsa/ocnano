@@ -7,10 +7,12 @@ import { tmpdirScoped } from "../../core/test/fixture/tmpdir"
 import { it } from "../../core/test/lib/effect"
 import { serveRoutes } from "./fixture/routes"
 
+const authorization = `Basic ${btoa("ocnano:secret")}`
+
 const client = (handler: (request: Request) => Promise<Response>) =>
   OcNano.make({
     baseUrl: "http://ocnano.local",
-    fetch: Object.assign((input: string | URL | Request, init?: RequestInit) => handler(new Request(input, init)), {
+    fetch: Object.assign((input: string | URL | Request, init?: RequestInit) => handler(new Request(input, { ...init, headers: { ...init?.headers, authorization } })), {
       preconnect: fetch.preconnect,
     }),
   })
@@ -83,6 +85,7 @@ export default {
 
     const server = yield* serveRoutes({
       app: { version: "test" },
+      password: "secret",
       database: { path: path.join(dir, "ocnano.db") },
       config: { directory: global, project: true, claude: false },
       models: { fetch: false },
@@ -127,14 +130,18 @@ export default {
 
       // Redirects /view -> /view/ with 308 so relative "./assets/*" resolves
       const redirect = await handler(
-        new Request(`http://ocnano.local/api/experimental/artifacts/${created.data.id}/view`),
+        new Request(`http://ocnano.local/api/experimental/artifacts/${created.data.id}/view`, {
+          headers: { authorization },
+        }),
       )
       expect(redirect.status).toBe(308)
       expect(redirect.headers.get("location")).toBe(`/api/experimental/artifacts/${created.data.id}/view/`)
 
       // Serves entry HTML and relative JS in a sandboxed opaque origin without requiring location query
       const v1Html = await handler(
-        new Request(`http://ocnano.local/api/experimental/artifacts/${created.data.id}/view/`),
+        new Request(`http://ocnano.local/api/experimental/artifacts/${created.data.id}/view/`, {
+          headers: { authorization },
+        }),
       )
       expect(v1Html.status).toBe(200)
       expect(v1Html.headers.get("content-type")).toContain("text/html")
@@ -148,7 +155,7 @@ export default {
         files: { "index.html": "<h1>no-session</h1>" },
       })
       const sessionlessHtml = await handler(
-        new Request(`http://ocnano.local${sessionless.data.url}`),
+        new Request(`http://ocnano.local${sessionless.data.url}`, { headers: { authorization } }),
       )
       expect(sessionlessHtml.status).toBe(200)
       expect(await sessionlessHtml.text()).toContain("<h1>no-session</h1>")
@@ -164,7 +171,9 @@ export default {
       ).rejects.toMatchObject({ _tag: "ArtifactNotFoundError" })
 
       const v1Js = await handler(
-        new Request(`http://ocnano.local/api/experimental/artifacts/${created.data.id}/view/assets/app.js`),
+        new Request(`http://ocnano.local/api/experimental/artifacts/${created.data.id}/view/assets/app.js`, {
+          headers: { authorization },
+        }),
       )
       expect(v1Js.status).toBe(200)
       expect(await v1Js.text()).toBe("window.VERSION = 1")
@@ -179,7 +188,9 @@ export default {
       expect(updated.data.url).toBe(created.data.url)
 
       const latestHtml = await handler(
-        new Request(`http://ocnano.local/api/experimental/artifacts/${created.data.id}/view/`),
+        new Request(`http://ocnano.local/api/experimental/artifacts/${created.data.id}/view/`, {
+          headers: { authorization },
+        }),
       )
       expect(await latestHtml.text()).toContain("<h1>v2</h1>")
 

@@ -8,6 +8,8 @@ import { tmpdir } from "../../core/test/fixture/tmpdir"
 import { it } from "../../core/test/lib/effect"
 import { ServerFetch } from "../src/fetch"
 
+const authorization = `Basic ${btoa("ocnano:secret")}`
+
 const voice = makeLocationNode({
   service: Voice.Service,
   layer: Layer.succeed(
@@ -55,11 +57,12 @@ it.live("routes experimental voice models and session endpoints", () =>
         config: { directory: global },
         fs: { filewatcher: false },
         models: { fetch: false },
+        password: "secret",
       },
       { overrides: [Voice.node.replace(voice)] },
     )
     const modelsRes = yield* Effect.promise(() =>
-      handler(new Request("http://ocnano.local/api/experimental/voice/models")),
+      handler(new Request("http://ocnano.local/api/experimental/voice/models", { headers: { authorization } })),
     )
     expect(modelsRes.status).toBe(200)
     expect(yield* Effect.promise(() => modelsRes.json())).toEqual({
@@ -79,7 +82,7 @@ it.live("routes experimental voice models and session endpoints", () =>
         handler(
           new Request("http://ocnano.local/api/experimental/voice/session", {
             method: "POST",
-            headers: { "content-type": "application/json" },
+            headers: { "content-type": "application/json", authorization },
             body: JSON.stringify(body),
           }),
         ),

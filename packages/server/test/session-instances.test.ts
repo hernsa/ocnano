@@ -30,6 +30,8 @@ import { tmpdirScoped } from "../../core/test/fixture/tmpdir"
 import { it } from "../../core/test/lib/effect"
 import { createEmbeddedRoutes } from "../src/routes"
 
+const authorization = `Basic ${btoa("ocnano:secret")}`
+
 it.live(
   "isolates same-directory Session tools, hooks, commands, and HTTP requests through one selector",
   () =>
@@ -158,7 +160,7 @@ it.live(
         ),
       ]
       const context = yield* Layer.build(
-        createEmbeddedRoutes({}, replacements).pipe(Layer.provide(HttpServer.layerServices)),
+        createEmbeddedRoutes({ password: "secret" }, replacements).pipe(Layer.provide(HttpServer.layerServices)),
       )
       const sessions = Context.get(context, Session.Service)
       const instances = Context.get(context, Instance.Service)
@@ -172,8 +174,8 @@ it.live(
             new Request(
               `http://ocnano.local${route}`,
               body === undefined
-                ? undefined
-                : { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) },
+                ? { headers: { authorization } }
+                : { method: "POST", headers: { "content-type": "application/json", authorization }, body: JSON.stringify(body) },
             ),
           ),
         )

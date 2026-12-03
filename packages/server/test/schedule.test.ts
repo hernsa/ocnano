@@ -9,10 +9,12 @@ import { ServerFetch } from "../src/fetch"
 import { ServerProcess } from "../src/process"
 import { startServer } from "./fixture/server"
 
+const authorization = `Basic ${btoa("ocnano:secret")}`
+
 const client = (handler: (request: Request) => Promise<Response>) =>
   OcNano.make({
     baseUrl: "http://ocnano.local",
-    fetch: Object.assign((input: string | URL | Request, init?: RequestInit) => handler(new Request(input, init)), {
+    fetch: Object.assign((input: string | URL | Request, init?: RequestInit) => handler(new Request(input, { ...init, headers: { ...init?.headers, authorization } })), {
       preconnect: fetch.preconnect,
     }),
   })
@@ -30,6 +32,7 @@ it.live("manages schedules through the experimental API when enabled and honors 
     })
     const handler = yield* ServerFetch.make({
       app: { version: "test" },
+      password: "secret",
       database: { path: path.join(dir, "ocnano.db") },
       config: { directory: global, project: true, claude: false },
       models: { fetch: false },
@@ -40,7 +43,7 @@ it.live("manages schedules through the experimental API when enabled and honors 
       handler(
         new Request(`http://ocnano.local${route}`, {
           method: "POST",
-          headers: { "content-type": "application/json" },
+          headers: { "content-type": "application/json", authorization },
           body: JSON.stringify(body),
         }),
       )
@@ -191,6 +194,7 @@ it.live("elects one scheduler leader when two server processes boot against a du
       Effect.gen(function* () {
         const handler = yield* ServerFetch.make({
           app: { version: "test" },
+          password: "secret",
           database: { path: dbPath },
           config: { directory: dir, project: true, claude: false },
           models: { fetch: false },

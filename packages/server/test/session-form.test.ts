@@ -5,10 +5,13 @@ import { tmpdirScoped } from "../../core/test/fixture/tmpdir"
 import { it } from "../../core/test/lib/effect"
 import { ServerFetch } from "../src/fetch"
 
+const authorization = `Basic ${btoa("ocnano:secret")}`
+
 it.live("lists no forms for a Session whose Location is not live, and pending forms once it is", () =>
   Effect.gen(function* () {
     const handler = yield* ServerFetch.make({
       app: { version: "test" },
+      password: "secret",
       database: { path: ":memory:" },
       fs: { filewatcher: false },
       models: { fetch: false },
@@ -18,7 +21,7 @@ it.live("lists no forms for a Session whose Location is not live, and pending fo
         const response = await handler(
           new Request(`http://ocnano.local${path}`, {
             method: body === undefined ? "GET" : "POST",
-            headers: { "content-type": "application/json" },
+            headers: { "content-type": "application/json", authorization },
             body: body === undefined ? undefined : JSON.stringify(body),
           }),
         )

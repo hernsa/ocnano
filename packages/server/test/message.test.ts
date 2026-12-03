@@ -5,6 +5,8 @@ import { Effect } from "effect"
 import { it } from "../../core/test/lib/effect"
 import { ServerFetch } from "../src/fetch"
 
+const authorization = `Basic ${btoa("ocnano:secret")}`
+
 const messages: SessionMessageInfo[] = [
   { id: "msg_z", type: "user", text: "First request", time: { created: 300 } },
   {
@@ -35,6 +37,7 @@ const messages: SessionMessageInfo[] = [
 const setup = Effect.gen(function* () {
   const handler = yield* ServerFetch.make({
     app: { version: "test" },
+    password: "secret",
     database: { path: ":memory:" },
     config: { project: false },
     models: { fetch: false },
@@ -42,7 +45,7 @@ const setup = Effect.gen(function* () {
   })
   const api = OcNano.make({
     baseUrl: "http://ocnano.local",
-    fetch: Object.assign((input: string | URL | Request, init?: RequestInit) => handler(new Request(input, init)), {
+    fetch: Object.assign((input: string | URL | Request, init?: RequestInit) => handler(new Request(input, { ...init, headers: { ...init?.headers, authorization } })), {
       preconnect: fetch.preconnect,
     }),
   })
@@ -95,7 +98,9 @@ it.live("rejects unknown message type filters at the HTTP boundary", () =>
     yield* Effect.promise(async () => {
       for (const type of ["unknown", "tool", "User", ""]) {
         const response = await fixture.handler(
-          new Request(`http://ocnano.local/api/session/${fixture.sessionID}/message?type=${type}`),
+          new Request(`http://ocnano.local/api/session/${fixture.sessionID}/message?type=${type}`, {
+            headers: { authorization },
+          }),
         )
         expect(response.status).toBe(400)
         expect(await response.json()).toMatchObject({ _tag: "InvalidRequestError" })

@@ -5,6 +5,8 @@ import { Effect, Layer } from "effect"
 import { it } from "../../core/test/lib/effect"
 import { ServerFetch } from "../src/fetch"
 
+const authorization = `Basic ${btoa("ocnano:secret")}`
+
 // The success schema declares `text` as a string, so a number fails response encoding.
 const generate = makeLocationNode({
   service: Generate.Service,
@@ -26,6 +28,7 @@ it.live("reports response encoding failures as server errors and request decodin
         database: { path: ":memory:" },
         fs: { filewatcher: false },
         models: { fetch: false },
+        password: "secret",
       },
       { overrides: [Generate.node.replace(generate)] },
     )
@@ -49,7 +52,7 @@ function request(handler: (request: Request) => Promise<Response>, body: unknown
     const response = await handler(
       new Request("http://ocnano.local/api/experimental/generate", {
         method: "POST",
-        headers: { "content-type": "application/json" },
+        headers: { "content-type": "application/json", authorization },
         body: JSON.stringify(body),
       }),
     )

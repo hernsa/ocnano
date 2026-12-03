@@ -16,6 +16,8 @@ import { ServerFetch } from "../src/fetch"
 
 setDefaultTimeout(30_000)
 
+const authorization = `Basic ${btoa("ocnano:secret")}`
+
 it.live("serves turn diffs by user message with range validation", () =>
   Effect.gen(function* () {
     const tmp = yield* Effect.acquireDisposable(Effect.promise(() => tmpdir("ocnano-session-diff-")))
@@ -55,6 +57,7 @@ it.live("serves turn diffs by user message with range validation", () =>
     const handler = yield* ServerFetch.make(
       {
         app: { version: "test-version" },
+        password: "secret",
         database: { path: ":memory:" },
         fs: { filewatcher: false },
         models: { fetch: false },
@@ -72,7 +75,7 @@ it.live("serves turn diffs by user message with range validation", () =>
         const response = await handler(
           new Request(`http://ocnano.local${path}`, {
             method: body === undefined ? "GET" : "POST",
-            headers: body === undefined ? undefined : { "content-type": "application/json" },
+            headers: body === undefined ? { authorization } : { "content-type": "application/json", authorization },
             body: body === undefined ? undefined : JSON.stringify(body),
           }),
         )

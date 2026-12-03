@@ -6,6 +6,8 @@ import { tmpdir } from "../../core/test/fixture/tmpdir"
 import { it } from "../../core/test/lib/effect"
 import { serveRoutes } from "./fixture/routes"
 
+const authorization = `Basic ${btoa("ocnano:secret")}`
+
 it.live("lists configured models filtered by type", () =>
   Effect.gen(function* () {
     const tmp = yield* Effect.acquireDisposable(Effect.promise(() => tmpdir("ocnano-model-endpoint-")))
@@ -24,6 +26,7 @@ it.live("lists configured models filtered by type", () =>
       ),
     )
     const server = yield* serveRoutes({
+      password: "secret",
       database: { path: ":memory:" },
       config: { directory: tmp.path },
       fs: { filewatcher: false },
@@ -32,7 +35,7 @@ it.live("lists configured models filtered by type", () =>
     yield* server.pluginsLoaded(tmp.path)
     const url = new URL("/api/model", "http://ocnano.local")
     url.searchParams.set("location[directory]", tmp.path)
-    const response = yield* Effect.promise(() => server.fetch(url))
+    const response = yield* Effect.promise(() => server.fetch(url, { headers: { authorization } }))
 
     expect(response.status).toBe(200)
     const body: unknown = yield* Effect.promise(() => response.json())
@@ -42,14 +45,14 @@ it.live("lists configured models filtered by type", () =>
     ).toBeTrue()
 
     url.searchParams.set("types", "image")
-    const images = yield* Effect.promise(() => server.fetch(url))
+    const images = yield* Effect.promise(() => server.fetch(url, { headers: { authorization } }))
     expect(images.status).toBe(200)
     const imageBody: unknown = yield* Effect.promise(() => images.json())
     if (!isRecord(imageBody) || !Array.isArray(imageBody["data"])) throw new Error("Expected a model list response")
     expect(imageBody["data"].some((model) => isRecord(model) && model["providerID"] === "custom")).toBeFalse()
 
     url.searchParams.append("types", "chat")
-    const both = yield* Effect.promise(() => server.fetch(url))
+    const both = yield* Effect.promise(() => server.fetch(url, { headers: { authorization } }))
     expect(both.status).toBe(200)
     const bothBody: unknown = yield* Effect.promise(() => both.json())
     if (!isRecord(bothBody) || !Array.isArray(bothBody["data"])) throw new Error("Expected a model list response")

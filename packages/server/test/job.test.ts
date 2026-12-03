@@ -11,10 +11,12 @@ import { tmpdirScoped } from "../../core/test/fixture/tmpdir"
 import { it } from "../../core/test/lib/effect"
 import { ServerFetch } from "../src/fetch"
 
+const authorization = `Basic ${btoa("ocnano:secret")}`
+
 const client = (handler: (request: Request) => Promise<Response>) =>
   OcNano.make({
     baseUrl: "http://ocnano.local",
-    fetch: Object.assign((input: string | URL | Request, init?: RequestInit) => handler(new Request(input, init)), {
+    fetch: Object.assign((input: string | URL | Request, init?: RequestInit) => handler(new Request(input, { ...init, headers: { ...init?.headers, authorization } })), {
       preconnect: fetch.preconnect,
     }),
   })
@@ -38,6 +40,7 @@ it.live("lists background jobs by session, kind, and descendants until completio
     const handler = yield* ServerFetch.make(
       {
         app: { version: "test" },
+        password: "secret",
         database: { path: path.join(dir, "ocnano.db") },
         config: { directory: global, project: false, claude: false },
         models: { fetch: false },

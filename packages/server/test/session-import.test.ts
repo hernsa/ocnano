@@ -4,12 +4,15 @@ import { Effect, Schema } from "effect"
 import { it } from "../../core/test/lib/effect"
 import { ServerFetch } from "../src/fetch"
 
+const authorization = `Basic ${btoa("ocnano:secret")}`
+
 const SessionResponse = Schema.Struct({ data: Schema.toEncoded(Session.Info) })
 const SessionsResponse = Schema.Struct({ data: Schema.Array(Schema.toEncoded(Session.Info)) })
 
 const setup = Effect.gen(function* () {
   const handler = yield* ServerFetch.make({
     app: { version: "test" },
+    password: "secret",
     database: { path: ":memory:" },
     fs: { filewatcher: false },
   })
@@ -18,7 +21,7 @@ const setup = Effect.gen(function* () {
       const response = await handler(
         new Request(`http://ocnano.local${path}`, {
           method: body === undefined ? "GET" : "POST",
-          headers: { "content-type": "application/json" },
+          headers: { "content-type": "application/json", authorization },
           body: body === undefined ? undefined : JSON.stringify(body),
         }),
       )

@@ -11,6 +11,8 @@ import { it } from "../../core/test/lib/effect"
 import { ContentHeaders } from "../src/content-headers"
 import { ServerFetch } from "../src/fetch"
 
+const authorization = `Basic ${btoa("ocnano:secret")}`
+
 const png = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII="
 const text = Buffer.from("workspace file contents").toString("base64")
 const svg = Buffer.from('<svg xmlns="http://www.w3.org/2000/svg" onload="alert(1)"/>').toString("base64")
@@ -62,6 +64,7 @@ const assistant: SessionMessageInfo = {
 const serve = (database: string, mediaBlob: boolean) =>
   ServerFetch.make({
     app: { version: "test" },
+    password: "secret",
     database: { path: database },
     // Its own global config directory, so the developer's global config can't add remote MCP servers.
     config: {
@@ -77,7 +80,7 @@ const client = (handler: (request: Request) => Promise<Response>, capabilities?:
   OcNano.make({
     baseUrl: "http://ocnano.local",
     ...(capabilities === undefined ? {} : { headers: { "X-OcNano-Capabilities": capabilities } }),
-    fetch: Object.assign((input: string | URL | Request, init?: RequestInit) => handler(new Request(input, init)), {
+    fetch: Object.assign((input: string | URL | Request, init?: RequestInit) => handler(new Request(input, { ...init, headers: { ...init?.headers, authorization } })), {
       preconnect: fetch.preconnect,
     }),
   })
@@ -163,7 +166,7 @@ it.live("serves stored media as refs only to clients that opt in while experimen
         expect((await opted.experimental.session.export({ sessionID })).messages).toEqual([user, assistant])
 
         // The route serves raw bytes as downloads, with immutable caching and a 304; image types stay usable by <img>.
-        const image = await handler(new Request(route(png)))
+        const image = await handler(new Request(route(png), { headers: { authorization } }))
         expect(image.status).toBe(200)
         expect(image.headers.get("content-type")).toBe("image/png")
         expect(image.headers.get("content-disposition")).toBe("attachment")
@@ -173,22 +176,22 @@ it.live("serves stored media as refs only to clients that opt in while experimen
         expect(image.headers.get("content-security-policy")).toBe(ContentHeaders.CONTENT_SECURITY_POLICY)
         expect(Buffer.from(await image.arrayBuffer()).toString("base64")).toBe(png)
         for (const unsafe of [svg, html]) {
-          const response = await handler(new Request(route(unsafe)))
+          const response = await handler(new Request(route(unsafe), { headers: { authorization } }))
           expect(response.headers.get("content-type")).toBe("application/octet-stream")
           expect(response.headers.get("content-disposition")).toBe("attachment")
           expect(response.headers.get("content-security-policy")).toBe(ContentHeaders.CONTENT_SECURITY_POLICY)
           expect(Buffer.from(await response.arrayBuffer()).toString("base64")).toBe(unsafe)
         }
-        const cached = await handler(new Request(route(png), { headers: { "If-None-Match": `W/"${hash(png)}"` } }))
+        const cached = await handler(new Request(route(png), { headers: { "If-None-Match": `W/"${hash(png)}"`, authorization } }))
         expect(cached.status).toBe(304)
         expect(cached.headers.get("etag")).toBe(`"${hash(png)}"`)
         expect((await cached.arrayBuffer()).byteLength).toBe(0)
         for (const invalid of ["deadbeef", "A".repeat(64), "g".repeat(64)])
-          expect((await handler(new Request(`http://ocnano.local/api/experimental/media/${invalid}`))).status).toBe(
+          expect((await handler(new Request(`http://ocnano.local/api/experimental/media/${invalid}`, { headers: { authorization } }))).status).toBe(
             400,
           )
         expect(
-          (await handler(new Request(`http://ocnano.local/api/experimental/media/${"0".repeat(64)}`))).status,
+          (await handler(new Request(`http://ocnano.local/api/experimental/media/${"0".repeat(64)}`, { headers: { authorization } }))).status,
         ).toBe(404)
         expect(Buffer.from(await opted.experimental.media.get({ hash: hash(png) })).toString("base64")).toBe(png)
 
@@ -260,7 +263,7 @@ it.live("serves stored media as refs only to clients that opt in while experimen
           files: [placeholder],
         })
         // A stored blob nothing references is not served by the route, so it is not offered as a ref either.
-        expect((await handler(new Request(route(orphan)))).status).toBe(404)
+        expect((await handler(new Request(route(orphan), { headers: { authorization } }))).status).toBe(404)
         expect(await opted.session.message.get({ sessionID, messageID: "msg_orphan_media" })).toMatchObject({
           files: [placeholder],
         })
@@ -270,11 +273,11 @@ it.live("serves stored media as refs only to clients that opt in while experimen
       // serves what stored messages reference.
       const disabled = yield* serve(database, false)
       yield* Effect.promise(async () => {
-        expect((await disabled(new Request(route(png)))).status).toBe(200)
+        expect((await disabled(new Request(route(png), { headers: { authorization } }))).status).toBe(200)
         expect(
           (await client(disabled, "experimental-media-uri").message.list({ sessionID, order: "asc" })).data.slice(0, 2),
         ).toEqual([user, assistant])
-        expect((await handler(new Request(route(png)))).status).toBe(200)
+        expect((await handler(new Request(route(png), { headers: { authorization } }))).status).toBe(200)
       })
     })
   }).pipe(Effect.scoped),
@@ -318,7 +321,7 @@ it.live("follows experimental.media_blob from the session's project config and s
         expect(await plain.session.inbox.list({ sessionID: session.id })).toMatchObject([
           { id: queued.id, payload: { files: [{ data: png, mime: "image/png", name: "shot.png" }] } },
         ])
-        expect((await handler(new Request(route(png)))).status).toBe(200)
+        expect((await handler(new Request(route(png), { headers: { authorization } }))).status).toBe(200)
 
         // A blob no message or inbox item references is unreadable, by route or as a prompt attachment.
         const db = new Sqlite(database)
@@ -328,7 +331,7 @@ it.live("follows experimental.media_blob from the session's project config and s
           Buffer.from(text, "base64"),
         ])
         db.close()
-        expect((await handler(new Request(route(text)))).status).toBe(404)
+        expect((await handler(new Request(route(text), { headers: { authorization } }))).status).toBe(404)
         const attached = await opted.session
           .prompt({ sessionID: session.id, text: "Steal", files: [{ uri: media(text) }], resume: false })
           .then(
