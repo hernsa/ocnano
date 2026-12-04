@@ -125,6 +125,7 @@ it.live("returns 501 when a registered VCS provider has no initializer", () =>
     const tmp = yield* Effect.acquireDisposable(Effect.promise(() => tmpdir("ocnano-vcs-no-init-")))
     const server = yield* serveRoutes(
       {
+        password: "secret",
         database: { path: ":memory:" },
         config: { directory: tmp.path },
         fs: { filewatcher: false },
@@ -164,7 +165,7 @@ it.live("returns 501 when a registered VCS provider has no initializer", () =>
     const url = new URL("http://ocnano.local/api/vcs/init")
     url.searchParams.set("location[directory]", tmp.path)
     url.searchParams.set("provider", "read-only")
-    const response = yield* Effect.promise(() => server.handler(new Request(url, { method: "POST" })))
+    const response = yield* Effect.promise(() => server.fetch(url, { method: "POST", headers: { authorization } }))
     expect(response.status).toBe(501)
     expect(yield* Effect.promise(() => response.json())).toMatchObject({
       _tag: "VcsInitNotSupportedError",
@@ -185,6 +186,7 @@ describeHg("Mercurial initialization", () => {
         const tmp = yield* Effect.acquireDisposable(Effect.promise(() => tmpdir("ocnano-vcs-hg-init-")))
         yield* Effect.promise(() => Bun.write(path.join(tmp.path, "hello.txt"), "hello\n"))
         const server = yield* serveRoutes({
+          password: "secret",
           database: { path: ":memory:" },
           config: { directory: path.join(tmp.path, "config") },
           fs: { filewatcher: false },

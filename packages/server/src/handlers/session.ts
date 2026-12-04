@@ -101,7 +101,6 @@ export const SessionHandler = HttpApiBuilder.group(Api, "server.session", (handl
       .handle(
         "session.create",
         Effect.fn(function* (ctx) {
-          const requested = ctx.payload.location
           return {
             data: yield* session
               .create({
