@@ -59,7 +59,7 @@ it.live(
       expect(vcs).toMatchObject({ data: { provider: "git" } })
       url.pathname = "/api/vcs/diff"
       url.searchParams.set("mode", "working")
-      const diff = yield* Effect.promise(() => server.fetch(url, { headers: { authorization } })
+      const diff = yield* Effect.promise(() => server.fetch(url, { headers: { authorization } }))
       expect(diff.status).toBe(200)
       expect(yield* Effect.promise(() => diff.json())).toMatchObject({
         data: expect.arrayContaining([expect.objectContaining({ file: "hello.txt" })]),
@@ -211,7 +211,7 @@ describeHg("Mercurial initialization", () => {
         expect(info).toMatchObject({ data: { provider: "hg" } })
         url.pathname = "/api/vcs/diff"
         url.searchParams.set("mode", "working")
-        const diff = yield* Effect.promise(() => server.fetch(url, { headers: { authorization } })
+        const diff = yield* Effect.promise(() => server.fetch(url, { headers: { authorization } }))
         expect(diff.status).toBe(200)
         expect(yield* Effect.promise(() => diff.json())).toMatchObject({
           data: expect.arrayContaining([expect.objectContaining({ file: "hello.txt" })]),
