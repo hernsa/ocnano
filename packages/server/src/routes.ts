@@ -195,6 +195,7 @@ function makeRoutes<AuthError, AuthServices>(
       )
     : build(overrides)
   return serviceLayer.pipe(
+    Layer.tap(() => Effect.logDebug("service startup: application services built")),
     Layer.flatMap((context) => {
       const services = Layer.succeedContext(context)
       const requestServices = Layer.merge(
