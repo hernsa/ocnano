@@ -32,11 +32,14 @@ export const create = Effect.fn("EmbeddedHost.create")(function* <R = never>(
   embed: EmbedOptions = {},
 ) {
   const { log, plugins, workspaceProviders, instances, ...server } = options
+  const password = crypto.randomUUID()
+  const authorization = `Basic ${btoa(`ocnano:${password}`)}`
   const selector = instances ? SdkInstances.provide(instances, yield* Effect.context<R>()) : undefined
   const runtime = ManagedRuntime.make(
     createEmbeddedRoutes(
       {
         ...server,
+        password,
         app: { ...server.app, name: server.app?.name ?? "sdk" },
         database: { path: ":memory:", ...server.database },
       },
@@ -57,7 +60,11 @@ export const create = Effect.fn("EmbeddedHost.create")(function* <R = never>(
     const handler = HttpEffect.toWebHandlerWith<never, HttpServerRequest.HttpServerRequest | Scope.Scope>(
       context(services),
     )(Context.get(services, HttpRouter.HttpRouter).asHttpEffect())
-    const transport = OwnedFetch.make(handler, runtime.dispose)
+    const transport = OwnedFetch.make((request) => {
+      // This request is dispatched in process, never over the network.
+      request.headers.set("authorization", authorization)
+      return handler(request)
+    }, runtime.dispose)
 
     return {
       runtime,
