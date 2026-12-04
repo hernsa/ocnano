@@ -319,6 +319,7 @@ describe("image and decision generation", () => {
           ...Provider.Info.empty(providerID),
           activation: "enabled",
           settings: { apiKey: `${providerID}-key` },
+          ...(providerID === Provider.ID.ocnano ? { integrationID: Integration.ID.make("ocnano") } : {}),
         }),
       ),
   })
@@ -452,7 +453,7 @@ describe("image and decision generation", () => {
     Effect.gen(function* () {
       requests.length = 0
       const generate = yield* Generate.Service
-      yield* generate.image({ model: ref("ocnano", "gpt-image-2.5-sunburst"), prompt: "A black circle" })
+      yield* generate.image({ model: ref(Provider.ID.ocnano, "gpt-image-2.5-sunburst"), prompt: "A black circle" })
       expect(requests[0]).toMatchObject({
         url: "https://api.openai.com/v1/images/generations",
         headers: { authorization: "Bearer console-token" },
