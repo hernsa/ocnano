@@ -24,6 +24,7 @@ const env = {
   HOME: root,
   USERPROFILE: root,
   OCNANO_DB: path.join(root, "ocnano.db"),
+  OCNANO_DISABLE_MODELS_FETCH: "1",
   OCNANO_TEST_HOME: root,
   XDG_CACHE_HOME: path.join(root, "cache"),
   XDG_CONFIG_HOME: path.join(root, "config"),
@@ -159,15 +160,20 @@ async function verifyClientMcpSocket(url: string, token: string) {
 
 async function waitForReady(url: string, headers: HeadersInit) {
   const deadline = Date.now() + 20_000
+  let lastStatus: number | undefined
   while (Date.now() < deadline) {
     const response = await fetch(new URL("/api/info", url), {
       headers,
       signal: AbortSignal.timeout(1_000),
     }).catch(() => undefined)
     if (response?.ok) return Schema.decodeUnknownPromise(ServerInfo)(await response.json())
+    if (response) {
+      lastStatus = response.status
+      await response.body?.cancel().catch(() => undefined)
+    }
     await Bun.sleep(25)
   }
-  throw new Error("Compiled service did not become ready")
+  throw new Error(`Compiled service did not become ready (HTTP status: ${lastStatus ?? "no response"})`)
 }
 
 function exitsWithin(process: Bun.Subprocess, milliseconds: number) {
