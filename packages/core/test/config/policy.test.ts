@@ -202,7 +202,7 @@ describe("ConfigPolicyPlugin.Plugin", () => {
         catalog.update(Provider.ID.ocnano, () => {})
       })
       yield* addPlugin([
-        organizationPolicy([provider("deny", "*"), provider("allow", "ocnano")]),
+        organizationPolicy([provider("deny", "*"), provider("allow", Provider.ID.ocnano)]),
         document(provider("allow", "anthropic")),
       ])
 
@@ -275,6 +275,7 @@ describe("integration policy", () => {
       yield* catalog.transform((catalog) => {
         // The signed-out free tier enables OcNano without any connection.
         catalog.update(Provider.ID.ocnano, (provider) => {
+          provider.integrationID = Integration.ID.make("ocnano")
           provider.activation = "enabled"
         })
         // An env API key: Anthropic's integration with no account.
@@ -314,7 +315,7 @@ describe("integration policy", () => {
       // Only the required organization's connection works, and with it everything that organization supplies.
       yield* credentials.create({ integrationID: Integration.ID.make("ocnano"), value: consoleCredential(orgID) })
       yield* waitUntil(available().pipe(Effect.map((ids) => ids.length > 0)))
-      expect(yield* available()).toEqual(["acme-gateway", "ocnano"])
+      expect(yield* available()).toEqual(["acme-gateway", Provider.ID.ocnano])
       expect(yield* searches()).toEqual(["ocnano"])
 
       // Switching back to the personal account revokes it again.

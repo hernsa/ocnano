@@ -1094,7 +1094,7 @@ describe("ConfigProviderPlugin.Plugin", () => {
           type: "document",
           info: decode({
             providers: {
-              ocnano: {
+              [providerID]: {
                 package: "aisdk:@ai-sdk/openai",
                 settings: { baseURL: "https://ocnano.test/v1" },
                 models: {
@@ -1143,7 +1143,7 @@ describe("ConfigProviderPlugin.Plugin", () => {
           type: "document",
           info: decode({
             providers: {
-              ocnano: {
+              [providerID]: {
                 package: "aisdk:@ai-sdk/openai",
                 settings: { baseURL: "https://ocnano.test/v1" },
               },
@@ -1154,7 +1154,7 @@ describe("ConfigProviderPlugin.Plugin", () => {
           type: "document",
           info: decode({
             providers: {
-              ocnano: {
+              [providerID]: {
                 models: {
                   "alpha-gpt-next": {
                     variants: [{ id: "high", body: { reasoningEffort: "high" } }],

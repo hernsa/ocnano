@@ -782,7 +782,7 @@ describe("OpencodePlugin", () => {
         }
         const server = Bun.serve({
           port: 0,
-          fetch: () => Response.json({ providers: { ocnano: {} }, policies: state.policies }),
+          fetch: () => Response.json({ providers: { [Provider.ID.ocnano]: {} }, policies: state.policies }),
         })
         return { server, state }
       }),
@@ -2549,7 +2549,9 @@ for (const key of [undefined, "secret"]) {
             }),
           )
           yield* catalog.transform((editor) => {
-            editor.update(Provider.ID.ocnano, () => {})
+            editor.update(Provider.ID.ocnano, (provider) => {
+              provider.integrationID = Integration.ID.make("ocnano")
+            })
             editor.models.update(Provider.ID.ocnano, Model.ID.make("free"), (model) => {
               model.cost = cost(0)
             })
