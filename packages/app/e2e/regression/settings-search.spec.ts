@@ -319,7 +319,7 @@ for (const count of [0, 7, 8]) {
 
     await view.settings.getByRole("tab", { name: "Projects", exact: true }).click()
     const search = view.settings.getByRole("searchbox", { name: "Search projects", exact: true })
-    const projects = view.settings.getByRole("button", { name: /^OcNano / })
+    const projects = view.settings.getByRole("button", { name: /^OC Nano / })
 
     if (count === 0) {
       await expect(view.settings.getByText("No projects yet", { exact: true })).toBeVisible()
@@ -340,7 +340,7 @@ for (const count of [0, 7, 8]) {
       return
     }
 
-    await search.fill("  CODE 06  ")
+    await search.fill("  NANO 06  ")
     await expect(projects).toHaveCount(1)
     await expect(projects).toHaveAccessibleName("OC Nano 06")
     await search.fill("missing-project")
@@ -381,7 +381,7 @@ test("project results keep the query, selection, and scroll position on return",
 
   await view.search.fill("OC Nano")
   await expect(view.results.getByRole("option")).toHaveCount(30)
-  const target = view.results.getByRole("option", { name: /^OcNano 25,/ })
+  const target = view.results.getByRole("option", { name: /^OC Nano 25,/ })
   await target.scrollIntoViewIfNeeded()
   await expect.poll(() => view.viewport.evaluate((list) => list.scrollTop)).toBeGreaterThan(0)
   const scroll = await view.viewport.evaluate((list) => list.scrollTop)

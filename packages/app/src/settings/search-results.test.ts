@@ -108,11 +108,11 @@ describe("settings search ranking", () => {
   })
 
   test("qualifies project settings by project name on the selected server", () => {
-    expect(rankSettings("ocnano name", index()).map((item) => item.view.target)).toEqual(["settings-project-name"])
-    expect(rankSettings("ocnano name", index({ selected: "remote" })).map((item) => item.server)).toEqual([
+    expect(rankSettings("oc nano name", index()).map((item) => item.view.target)).toEqual(["settings-project-name"])
+    expect(rankSettings("oc nano name", index({ selected: "remote" })).map((item) => item.server)).toEqual([
       "remote",
     ])
-    expect(rankSettings("ocnano skills", index()).map((item) => item.view.subtab)).toEqual(["skills"])
+    expect(rankSettings("oc nano skills", index()).map((item) => item.view.subtab)).toEqual(["skills"])
   })
 
   test("project names alone find projects, including names that are setting labels", () => {

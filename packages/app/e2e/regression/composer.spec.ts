@@ -51,7 +51,7 @@ test("mention a session by title, send its stable token, and open its own tab", 
 })
 
 test("a bare @ lists sessions, and a multi-word title matches while file search is slow", async ({ page }) => {
-  const target = "ses_0123456789ocnanoconsolex"
+  const target = "ses_0123456789opencodeconsolex"
   const prompts: Parameters<NonNullable<MockServerConfig["onPrompt"]>>[0]["body"][] = []
 
   const view = await openSession(page, {
@@ -95,7 +95,7 @@ test("a bare @ lists sessions, and a multi-word title matches while file search 
   await view.editor.press("Backspace")
   await view.editor.press("Backspace")
 
-  await view.editor.pressSequentially("open")
+  await view.editor.pressSequentially("ocna")
   await files.arrived
   await view.editor.pressSequentially(" con")
   await expect(suggestions.getByRole("button", { name: /HOME/ })).toHaveCount(0)
