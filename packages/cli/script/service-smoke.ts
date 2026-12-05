@@ -26,6 +26,7 @@ const env = {
   OCNANO_DB: path.join(root, "ocnano.db"),
   OCNANO_DISABLE_MODELS_FETCH: "1",
   OCNANO_TEST_HOME: root,
+  OCNANO_TRACE_STARTUP_LAYERS: "1",
   XDG_CACHE_HOME: path.join(root, "cache"),
   XDG_CONFIG_HOME: path.join(root, "config"),
   XDG_DATA_HOME: path.join(root, "data"),
@@ -92,8 +93,7 @@ try {
 } finally {
   processes.forEach((process) => process.kill())
   await Promise.all(processes.map((process) => process.exited))
-  if (failure)
-    errors.push(fs.readFile(path.join(root, "data", "ocnano", "log", "ocnano.log"), "utf8").catch(() => ""))
+  if (failure) errors.push(fs.readFile(path.join(root, "data", "ocnano", "log", "ocnano.log"), "utf8").catch(() => ""))
 }
 
 const output = await Promise.all(errors)
@@ -102,10 +102,21 @@ await fs.rm(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 10
   console.error("Failed to remove service smoke-test directory", cause)
   failure ??= cause
 })
-if (failure)
-  throw new Error(output.filter(Boolean).join("\n") || "Compiled service lifecycle smoke test failed", {
-    cause: failure,
-  })
+if (failure) {
+  const logs = output.filter(Boolean).join("\n")
+  const phases = logs
+    .split(/\r?\n/)
+    .flatMap(
+      (line) =>
+        line.match(
+          /service startup: (?:building API routes|application services built|API routes built|restart continuity installed|API ready)/,
+        )?.[0] ?? [],
+    )
+  if (phases.length) console.error("Startup phases observed:", [...new Set(phases)].join(" → "))
+  console.error("Compiled service lifecycle smoke test failed:", failure)
+  if (logs) console.error(logs)
+  throw failure
+}
 
 function spawnService() {
   const process = Bun.spawn([binary, "serve", "--service", "--log-level", "debug"], {
