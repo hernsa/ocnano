@@ -462,7 +462,7 @@ describe("workspaceMenuView", () => {
         items: [
           { directory: root },
           { directory: "C:/OC Nano/repo-feature" },
-          { directory: "c:/ocnano/REPO-FEATURE" },
+          { directory: "c:/oc nano/REPO-FEATURE" },
           { directory: "C:/OC Nano/repo-other" },
         ],
       },
@@ -473,7 +473,7 @@ describe("workspaceMenuView", () => {
       showLocal: true,
       workspaces: ["C:/OC Nano/repo-other"],
     })
-    expect(workspaceMenuView(listed, "c:/ocnano/repo", project, false)).toMatchObject({
+    expect(workspaceMenuView(listed, "c:/oc nano/repo", project, false)).toMatchObject({
       showLocal: false,
       workspaces: ["C:/OC Nano/repo-feature", "C:/OC Nano/repo-other"],
     })
