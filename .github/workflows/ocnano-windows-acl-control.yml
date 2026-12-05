@@ -1,0 +1,41 @@
+name: OC Nano Windows ACL control
+on:
+  push:
+    branches: [ocnano-windows-acl-control]
+    paths:
+      - .github/workflows/ocnano-windows-acl-control.yml
+      - packages/cli/script/credential-acl-control.ts
+
+permissions:
+  contents: read
+
+jobs:
+  probe:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-2022, windows-2025]
+        mode: [baseline-shell, source, compiled]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
+        with:
+          persist-credentials: false
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6
+        with:
+          bun-version: 1.4.4
+      - name: Run isolated ACL probe
+        shell: pwsh
+        env:
+          OCNANO_ACL_CONTROL_MODE: ${{ matrix.mode }}
+        run: |
+          if ($env:OCNANO_ACL_CONTROL_MODE -eq 'compiled') {
+            $exe = Join-Path $env:RUNNER_TEMP 'ocnano-credential-acl-control.exe'
+            bun build --compile --bytecode --minify packages/cli/script/credential-acl-control.ts --outfile $exe
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+            & $exe
+          } else {
+            bun packages/cli/script/credential-acl-control.ts
+          }
+          exit $LASTEXITCODE
