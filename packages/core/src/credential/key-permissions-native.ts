@@ -54,9 +54,9 @@ export async function protectWindowsKeyNative(filename: string, systemRoot: stri
     await run(icacls, [filename, "/grant:r", ...principals.map((sid) => "*" + sid + ":F"), "/inheritance:r", "/L"], options)
     if (await read()) return
 
-    // Some Windows installations explicitly grant Administrators access on the original file.
-    // Do not accept it or any other extra ACE: the readback must still match the exact two-principal policy.
-    await run(icacls, [filename, "/remove:g", "*S-1-5-32-544", "/L"], options)
+    // Older files can explicitly grant Administrators or Everyone access. Remove those grants;
+    // the final readback must still match the exact two-principal policy.
+    await run(icacls, [filename, "/remove:g", "*S-1-5-32-544", "*S-1-1-0", "/L"], options)
     if (!(await read())) throw new Error("Windows credential key ACL is not the expected protected policy")
   } finally {
     await rm(saved, { force: true })

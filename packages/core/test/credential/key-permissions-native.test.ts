@@ -24,7 +24,7 @@ test.skipIf(process.platform !== "win32")("applies and verifies exact permission
     expect(await readFile(published)).toEqual(data)
 
     await writeFile(weak, data, { flag: "wx" })
-    execFileSync(icacls, [weak, "/grant:r", "*S-1-5-32-544:F", "/L"], { timeout: 3_000, windowsHide: true })
+    execFileSync(icacls, [weak, "/grant:r", "*S-1-5-32-544:F", "*S-1-1-0:R", "/L"], { timeout: 3_000, windowsHide: true })
     await expect(protectWindowsKeyNative(weak, systemRoot)).rejects.toThrow("not the expected protected policy")
     expect(await readFile(weak)).toEqual(data)
     await protectWindowsKeyNative(weak, systemRoot, true)

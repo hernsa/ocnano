@@ -8,6 +8,7 @@ import { execFileSync } from "node:child_process"
 import { Bus } from "@ocnano/core/bus"
 import { Credential } from "@ocnano/core/credential"
 import { CredentialTable } from "@ocnano/core/credential/sql"
+import { protectWindowsKeyNative } from "../src/credential/key-permissions-native"
 import { Database } from "@ocnano/core/database/database"
 import { Location } from "@ocnano/core/location"
 import { AbsolutePath } from "@ocnano/core/schema"
@@ -419,19 +420,6 @@ test("encrypts legacy database rows and protects the existing key without replac
   const storedDatabase = await readFile(path.join(directory.path, "credentials.sqlite"))
   expect(storedDatabase.includes(legacy.key)).toBe(false)
   expect(storedDatabase.includes("legacy-file-secret")).toBe(false)
-  if (windows) {
-    const acl = execFileSync(
-      path.join(windowsRoot, "System32", "WindowsPowerShell", "v1.0", "powershell.exe"),
-      [
-        "-NoProfile",
-        "-NonInteractive",
-        "-Command",
-        "[IO.FileInfo]::new($env:OCNANO_TEST_KEY_PATH).GetAccessControl().GetSecurityDescriptorSddlForm('Access')",
-      ],
-      { env: { SystemRoot: windowsRoot, OCNANO_TEST_KEY_PATH: keyPath }, encoding: "utf8" },
-    )
-    expect(acl).toContain("D:P")
-    expect(acl).toContain(";;;SY)")
-    expect(acl).not.toContain(";;;WD)")
-  }
+  // A non-empty file is verified without changing any permissions in this mode.
+  if (windows) await protectWindowsKeyNative(keyPath, windowsRoot)
 })

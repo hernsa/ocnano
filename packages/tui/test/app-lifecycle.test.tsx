@@ -1527,11 +1527,11 @@ test.skipIf(process.platform === "win32").each(["manual", "select"] as const)(
       setup.mockInput.pressKey("x", { ctrl: true })
       setup.mockInput.pressKey("t")
       await setup.waitForFrame((frame) => frame.includes("alpha beta gamma"))
-      expect(setup.renderer.currentFocusedRenderable).toBeInstanceOf(EmbeddedTerminalRenderable)
+      await setup.waitFor(() => setup.renderer.currentFocusedRenderable instanceof EmbeddedTerminalRenderable)
       setup.mockInput.pressKey("x", { ctrl: true })
       setup.mockInput.pressArrow("down")
       await setup.waitForFrame((frame) => frame.includes("Subagents") && frame.includes("Terminals"))
-      expect(setup.renderer.currentFocusedRenderable).not.toBeInstanceOf(EmbeddedTerminalRenderable)
+      await setup.waitFor(() => !(setup.renderer.currentFocusedRenderable instanceof EmbeddedTerminalRenderable))
 
       setup.renderer.destroy()
       await task
