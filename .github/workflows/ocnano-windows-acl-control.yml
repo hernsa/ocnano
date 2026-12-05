@@ -15,7 +15,7 @@ jobs:
       fail-fast: false
       matrix:
         os: [windows-2022, windows-2025]
-        mode: [baseline-shell, source, compiled]
+        mode: [source, compiled]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 5
     steps:

@@ -2,7 +2,7 @@ import { spawn } from "node:child_process"
 import { mkdtemp, rm, writeFile } from "node:fs/promises"
 import os from "node:os"
 import path from "node:path"
-import { protectCredentialKey } from "../../core/src/credential/key-permissions.js"
+import { protectWindowsKeyNative } from "../../core/src/credential/key-permissions-native.js"
 
 async function main() {
   const scratch = await mkdtemp(path.join(os.tmpdir(), "ocnano-acl-control-"))
@@ -33,8 +33,9 @@ async function main() {
     for (const label of ["apply", "recheck"]) {
       const mark = performance.now()
       console.log("Starting:", label)
-      await protectCredentialKey(filename)
+      await protectWindowsKeyNative(filename, process.env.SystemRoot!)
       console.log("Finished:", label, Math.round(performance.now() - mark), "ms")
+      if (label === "apply") await writeFile(filename, Buffer.alloc(32), { flush: true })
     }
   } finally {
     clearTimeout(timer)
