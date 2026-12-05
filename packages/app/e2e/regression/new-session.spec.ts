@@ -1,7 +1,7 @@
 import { expect, test, type Locator, type Page } from "@playwright/test"
 import type { OcNanoEvent, SessionMessageInfo, WorktreeDirectory } from "@ocnano/client/promise"
 import { timelinePresets } from "@ocnano/session-ui/timeline/detail"
-import { draftHref, expectPath, NO_PROVIDER, project, provider, seed, sessionHref, T0 } from "../utils/app"
+import { builtInProvider, draftHref, expectPath, NO_PROVIDER, project, provider, seed, sessionHref, T0 } from "../utils/app"
 import { mockOcNanoServer } from "../utils/mock-server"
 import {
   newSessionLocation,
@@ -82,7 +82,7 @@ test("the location shortcuts choose worktrees from every state and keep cycling"
   await expect(page.locator('[data-slot="new-session-location-icon"]')).toHaveCount(0)
   await view.editor.press(`${modifier}+Alt+KeyO`)
   await expect(search).toBeFocused()
-  await page.getByRole("option", { name: /LocationShortcut C:\/OcNano\/LocationShortcut$/ }).click()
+  await page.getByRole("option", { name: /LocationShortcut C:\/OC Nano\/LocationShortcut$/ }).click()
   await view.editor.press(`${modifier}+Alt+KeyL`)
   await expect(newSessionWorktree(page)).toContainText("New worktree")
   await view.editor.press(`${modifier}+Alt+KeyO`)
@@ -354,7 +354,7 @@ test("the combined location picker shows checkout branches and chooses the base 
   await page.getByRole("combobox", { name: "Search projects", exact: true }).press("ArrowRight")
   await page.getByRole("combobox", { name: "Search worktrees", exact: true }).fill("Custom project")
   await expect(page.getByRole("option")).toHaveCount(1)
-  await page.getByRole("option", { name: /Custom project C:\/OcNano\/BranchContext/ }).click()
+  await page.getByRole("option", { name: /Custom project C:\/OC Nano\/BranchContext/ }).click()
   await expect(view.editor).toBeFocused()
   await expect(screen.getByRole("button", { name: "Local", exact: true })).toBeVisible()
   // The local checkout's branch is context, not a control: the app cannot switch it.
@@ -733,7 +733,7 @@ test("a variant picked on a worktree draft stays with the session it starts, eve
 }) => {
   const mock = await openWorktreeDraft(page, {
     ...pendingDraft,
-    provider: provider({ id: "pending-model", name: "Pending Model", variants: { balanced: {}, high: {} } }),
+    provider: builtInProvider({ id: "pending-model", name: "Pending Model", variants: { balanced: {}, high: {} } }),
   })
 
   const composer = page.locator('[data-component="composer"]')
@@ -1323,13 +1323,13 @@ test("the location dialog separates added projects from server projects and tags
   await expect(dialog.getByRole("separator")).toHaveCount(0)
   // Open project from the worktree step returns to that step with its search, not to the projects.
   const open = (await page.evaluate(() => navigator.platform.includes("Mac"))) ? "Meta+o" : "Control+o"
-  await search.fill("open")
+  await search.fill("ocn")
   await page.keyboard.press(open)
   await expect(back).toHaveText("Servers")
   await expect(search).toHaveValue("")
   await page.keyboard.press("Escape")
   await expect(back).toHaveText("Run session in")
-  await expect(search).toHaveValue("open")
+  await expect(search).toHaveValue("ocn")
   await expect(options.locator(".command-palette-title")).toHaveText(["ocnano", "New worktree", "ocnano-beta"])
   await expect(options.nth(0)).toHaveAttribute("aria-selected", "true")
   await search.fill("")
@@ -1391,7 +1391,7 @@ for (const row of [
   { name: "a managed worktree", directory: accentWorkspace, accent: true },
   {
     name: "the main root written with Windows case and separators",
-    directory: "c:\\OCNANO\\workspaceaccent\\",
+    directory: "c:\\OC NANO\\workspaceaccent\\",
     accent: false,
   },
 ]) {
@@ -1410,12 +1410,12 @@ for (const row of [
       // The mock answers every location with the session directory while the project stays rooted at main.
       directory: row.directory,
       project: { worktree: accentRoot, canonical: accentRoot },
-      provider: provider({ id: "accent-model", name: "Accent Model" }),
+      provider: builtInProvider({ id: "accent-model", name: "Accent Model" }),
       sessions: [
         {
           id: "ses_workspace_accent",
           title: "Workspace accent",
-          model: { id: "accent-model", providerID: "ocnano" },
+          model: { id: "accent-model", providerID: "opencode" },
         },
       ],
       pageMessages: () => ({

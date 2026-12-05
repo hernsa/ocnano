@@ -2283,21 +2283,21 @@ test("providers: switching to a Zen API key does not wait for a Console workspac
       state.active === "cred_console"
         ? {
             all: [
-              { id: "ocnano", integrationID: "ocnano", name: "Anomaly / OC Nano", models: {} },
+              { id: "opencode", integrationID: "ocnano", name: "Anomaly / OC Nano", models: {} },
               { id: "console-google", integrationID: "ocnano", name: "Anomaly / Google", models: {} },
             ],
-            connected: ["ocnano", "console-google"],
+            connected: ["opencode", "console-google"],
             default: {},
           }
         : {
             all: [
               {
-                id: "ocnano",
+                id: "opencode",
                 name: "OC Nano Zen",
                 models: { paid: { id: "paid", name: "Paid", cost: { input: 3 } } },
               },
             ],
-            connected: ["ocnano"],
+            connected: ["opencode"],
             default: {},
           },
     integrations: () => [
@@ -2338,10 +2338,10 @@ test("providers: adding a Console account keeps the Console row in place", async
 
   const workspace = {
     all: [
-      { id: "ocnano", integrationID: "ocnano", name: "Anomaly / OC Nano", models: {} },
+      { id: "opencode", integrationID: "ocnano", name: "Anomaly / OC Nano", models: {} },
       { id: "console-google", integrationID: "ocnano", name: "Anomaly / Google", models: {} },
     ],
-    connected: ["ocnano", "console-google"],
+    connected: ["opencode", "console-google"],
     default: {},
   }
 
@@ -2349,7 +2349,7 @@ test("providers: adding a Console account keeps the Console row in place", async
     if (state.pendingReads > 0) {
       state.pendingReads--
 
-      return { all: [{ id: "ocnano", name: "OC Nano", models: {} }], connected: ["ocnano"], default: {} }
+      return { all: [{ id: "opencode", name: "OC Nano", models: {} }], connected: ["opencode"], default: {} }
     }
 
     return workspace
@@ -2416,18 +2416,18 @@ test("providers: switching Console accounts keeps the list until the new workspa
       state.pendingReads--
 
       return {
-        all: [{ id: "ocnano", name: "OC Nano", models: { free: { id: "free", name: "Free", cost: { input: 0 } } } }],
-        connected: ["ocnano"],
+        all: [{ id: "opencode", name: "OC Nano", models: { free: { id: "free", name: "Free", cost: { input: 0 } } } }],
+        connected: ["opencode"],
         default: {},
       }
     }
 
     return {
       all: [
-        { id: "ocnano", integrationID: "ocnano", name: `${workspace()} / OC Nano`, models: {} },
+        { id: "opencode", integrationID: "ocnano", name: `${workspace()} / OC Nano`, models: {} },
         { id: "console-google", integrationID: "ocnano", name: `${workspace()} / Google`, models: {} },
       ],
-      connected: ["ocnano", "console-google"],
+      connected: ["opencode", "console-google"],
       default: {},
     }
   }
@@ -2474,7 +2474,7 @@ test("models: a Console provider picked on Providers opens its collapsed group, 
     provider: {
       all: [
         {
-          id: "ocnano",
+          id: "opencode",
           integrationID: "ocnano",
           name: "Anomaly / OC Nano",
           models: model("console-model", "Console Model"),
@@ -2487,7 +2487,7 @@ test("models: a Console provider picked on Providers opens its collapsed group, 
           models: model("managed-gemini", "Managed Gemini"),
         },
       ],
-      connected: ["ocnano", "console-google"],
+      connected: ["opencode", "console-google"],
       default: {},
     },
     integrations: [
@@ -2502,7 +2502,7 @@ test("models: a Console provider picked on Providers opens its collapsed group, 
 
   const group = settings
     .locator('[data-component="settings-models-console"]')
-    .getByRole("button", { name: /^OcNano Console/ })
+    .getByRole("button", { name: /^OC Nano Console/ })
 
   await settings.getByRole("tab", { name: "Models", exact: true }).click()
   await group.click()

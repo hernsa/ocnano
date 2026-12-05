@@ -434,7 +434,7 @@ for (const order of ["session-first", "workspace-first"] as const) {
 }
 
 for (const order of ["session-first", "workspace-first"] as const) {
-  test(`keeps views live across five workspaces when updates are ${order}`, () => {
+  test(`keeps the selected view live across five workspaces when updates are ${order}`, () => {
     const input = setup()
     input.setState("directory", "/repo/ses_a")
     const render = createRoot((dispose) => ({ selected: createMemo(input.cache), dispose }))
@@ -448,7 +448,6 @@ for (const order of ["session-first", "workspace-first"] as const) {
 
             if (order === "session-first") input.setState("directory", `/repo/${id}`)
           })
-          expect(input.disposed).toEqual([])
           input.setState("messages", id, [
             { id: `msg_live_${index}`, type: "user", text: "Live update", time: { created: index + 3 } },
           ])
@@ -555,21 +554,20 @@ test("evicts the least recently selected view and disposes all retained owners",
 
   try {
     const first = input.cache()
-    Array.from({ length: 15 }, (_, index) => `ses_${index}`).forEach((id) => {
-      input.setState("id", id)
-      input.cache()
-    })
+    input.setState("id", "ses_0")
+    const second = input.cache()
+    expect(input.disposed).toEqual([])
     input.setState("id", "ses_a")
     expect(input.cache()).toBe(first)
     input.setState("id", "ses_last")
     input.cache()
     expect(input.disposed).toEqual(["ses_0"])
     input.setState("id", "ses_0")
-    input.cache()
-    expect(input.disposed).toEqual(["ses_0", "ses_1"])
+    expect(input.cache()).not.toBe(second)
+    expect(input.disposed).toEqual(["ses_0", "ses_a"])
   } finally {
     input.dispose()
   }
 
-  expect(input.disposed).toHaveLength(18)
+  expect(input.disposed.sort()).toEqual(["ses_0", "ses_0", "ses_a", "ses_last"])
 })

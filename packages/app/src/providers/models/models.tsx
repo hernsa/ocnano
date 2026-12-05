@@ -1,4 +1,5 @@
 import { type Accessor, createMemo } from "solid-js"
+import { Provider } from "@ocnano/schema/provider"
 import { createSimpleContext } from "@ocnano/ui/context"
 import { useProviders } from "@/providers/catalog/providers"
 import { useGlobal } from "@/runtime/server/runtime"
@@ -17,7 +18,9 @@ function modelKey(model: ModelKey) {
 }
 
 export const isFreeModel = (model: { provider: { id: string }; cost?: { input: number } }) =>
-  model.provider.id === "ocnano" && (!model.cost || model.cost.input === 0)
+  // Keep existing catalogs working, but recognize the canonical provider ID used by the current server.
+  (model.provider.id === Provider.ID.ocnano || model.provider.id === "ocnano") &&
+  (!model.cost || model.cost.input === 0)
 
 // The newest release of each family per provider. A free model shares its family and release date with its paid twin,
 // so the two are grouped apart. A tie keeps the first model listed.

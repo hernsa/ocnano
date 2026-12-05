@@ -1,5 +1,5 @@
 import { expect, test, type Locator, type Page } from "@playwright/test"
-import { NO_PROVIDER, SERVER, T0, expectPath, holdRoute, pageMessagesFrom, provider, sessionHref } from "../utils/app"
+import { builtInProvider, NO_PROVIDER, SERVER, T0, expectPath, holdRoute, pageMessagesFrom, provider, sessionHref } from "../utils/app"
 import { mockWorkspace, openDraft, openSession } from "../utils/workspace"
 import { mockPluginsActivating, type MockServerConfig } from "../utils/mock-server"
 
@@ -352,7 +352,7 @@ for (const action of ["tray", "picker"] as const) {
       provider: () => ({
         all: [
           {
-            id: "ocnano",
+            id: "opencode",
             name: "OC Nano",
             models: {
               "big-pickle": {
@@ -376,7 +376,7 @@ for (const action of ["tray", "picker"] as const) {
             },
           },
         ],
-        connected: ["ocnano", "opencode-go"],
+        connected: ["opencode", "opencode-go"],
         default: { build: "opencode-go/glm-5-go" },
       }),
       pageMessages: () => ({
@@ -389,7 +389,9 @@ for (const action of ["tray", "picker"] as const) {
 
     await expect(page.getByText("Refactor the parser", { exact: true })).toBeVisible()
 
-    // The refusal OcNano Console sends a Go subscriber at a limit, as core records it.
+    await expect(page.locator('[data-action="composer-model"]')).toContainText("GLM-5 Go")
+
+    // The refusal OC Nano Console sends a Go subscriber at a limit, as core records it.
     const body = {
       type: "error",
       error: { type: "GoUsageLimitError", message: "Go usage limit exceeded" },
@@ -420,7 +422,7 @@ for (const action of ["tray", "picker"] as const) {
     const tray = page.locator('[data-component="session-go-limit-tray"]')
     await expect(tray).toContainText(/Go 5 hour usage limit reached\. It resets at .+?\./)
     await expect(
-      page.getByRole("status").filter({ hasText: /^You've reached your OcNano Go usage limit\. It resets at / }),
+      page.getByRole("status").filter({ hasText: /^You've reached your OC Nano Go usage limit\. It resets at / }),
     ).toBeVisible()
     await expect(view.editor).toHaveText("Refactor the parser")
     await expect(page.getByText("OC Nano Go 5 hour usage limit reached.")).toHaveCount(0)
@@ -497,7 +499,7 @@ test("ChatGPT's usage limit opens the ChatGPT usage dialog", async ({ page }) =>
 test("a catalog refresh cannot replace an existing session's model", async ({ page }) => {
   const alpha = { id: "alpha", name: "Alpha", variants: { high: {} } }
   const beta = { id: "beta", name: "Beta" }
-  const catalog = { current: provider(alpha, beta) }
+  const catalog = { current: builtInProvider(alpha, beta) }
   const switches: unknown[] = []
   const prompts: unknown[] = []
   const sessionID = "ses_catalog_selection"
@@ -508,17 +510,17 @@ test("a catalog refresh cannot replace an existing session's model", async ({ pa
 
   const view = await openSession(page, {
     name: "CatalogSelection",
-    sessions: [{ id: sessionID, agent: "build", model: { id: "alpha", providerID: "ocnano", variant: "high" } }],
+    sessions: [{ id: sessionID, agent: "build", model: { id: "alpha", providerID: "opencode", variant: "high" } }],
     provider: () => catalog.current,
     onPrompt: (input) => void prompts.push(input.body),
-    seed: { storage: { "ocnano.global.dat:model": { recent: [{ providerID: "ocnano", modelID: "beta" }] } } },
+    seed: { storage: { "ocnano.global.dat:model": { recent: [{ providerID: "opencode", modelID: "beta" }] } } },
   })
 
   const control = page.locator('[data-action="composer-model"]')
   await expect(control).toHaveText("Alpha")
   await view.editor.fill("Keep my selected model")
 
-  catalog.current = provider(beta)
+  catalog.current = builtInProvider(beta)
   await view.push([
     {
       id: "evt_catalog_missing",
@@ -535,7 +537,7 @@ test("a catalog refresh cannot replace an existing session's model", async ({ pa
   expect(switches).toEqual([])
   expect(prompts).toEqual([])
 
-  catalog.current = provider(alpha, beta)
+  catalog.current = builtInProvider(alpha, beta)
   await view.push([
     {
       id: "evt_catalog_restored",
@@ -552,7 +554,7 @@ test("a catalog refresh cannot replace an existing session's model", async ({ pa
   // The session already runs Alpha high, so the send has no switch to make.
   expect(switches).toEqual([])
 
-  catalog.current = provider(beta)
+  catalog.current = builtInProvider(beta)
   await view.push([
     {
       id: "evt_catalog_removed",
@@ -566,22 +568,22 @@ test("a catalog refresh cannot replace an existing session's model", async ({ pa
   await control.click()
   await page
     .getByRole("dialog", { name: "Select model" })
-    .getByRole("button", { name: "Beta Free", exact: true })
+    .locator('[data-option-key="opencode:beta"]')
     .click()
   await expect(control).toHaveText("Beta")
   await view.editor.fill("Use the replacement I chose")
   await view.editor.press("Enter")
   await expect.poll(() => prompts.length).toBe(2)
-  expect(switches).toEqual([{ model: { id: "beta", providerID: "ocnano" } }])
+  expect(switches).toEqual([{ model: { id: "beta", providerID: "opencode" } }])
 })
 
 test("an existing session's model never shows a fallback while its agent loads", async ({ page }) => {
   const sessionID = "ses_agent_pending"
   await mockWorkspace(page, {
     name: "AgentPending",
-    sessions: [{ id: sessionID, agent: "build", model: { id: "alpha", providerID: "ocnano" } }],
-    provider: provider({ id: "alpha", name: "Alpha" }, { id: "beta", name: "Beta" }),
-    seed: { storage: { "ocnano.global.dat:model": { recent: [{ providerID: "ocnano", modelID: "beta" }] } } },
+    sessions: [{ id: sessionID, agent: "build", model: { id: "alpha", providerID: "opencode" } }],
+    provider: builtInProvider({ id: "alpha", name: "Alpha" }, { id: "beta", name: "Beta" }),
+    seed: { storage: { "ocnano.global.dat:model": { recent: [{ providerID: "opencode", modelID: "beta" }] } } },
   })
   const agents = Promise.withResolvers<void>()
   await page.route(/\/api\/agent(\?|$)/, async (route) => {
@@ -676,17 +678,17 @@ test("an opened session in another Location names its model from a loaded catalo
   await mockWorkspace(page, {
     name: "WarmOpen",
     sessions: [
-      { id: "ses_warm_here", title: "Here", agent: "build", model: { id: "alpha", providerID: "ocnano" } },
+      { id: "ses_warm_here", title: "Here", agent: "build", model: { id: "alpha", providerID: "opencode" } },
       {
         id: "ses_warm_there",
         title: "There",
         directory: other,
         location: { directory: other },
         agent: "build",
-        model: { id: "beta", providerID: "ocnano", variant: "high" },
+        model: { id: "beta", providerID: "opencode", variant: "high" },
       },
     ],
-    provider: provider({ id: "alpha", name: "Alpha" }, { id: "beta", name: "Beta (latest)", variants: { high: {} } }),
+    provider: builtInProvider({ id: "alpha", name: "Alpha" }, { id: "beta", name: "Beta (latest)", variants: { high: {} } }),
     seed: { settings: { appearance: { tabLayout: "vertical" } } },
   })
 
@@ -759,7 +761,7 @@ test("a managed composer label follows direct connections, not picker filtering 
     provider: () => ({
       all: [
         {
-          id: "ocnano",
+          id: "opencode",
           integrationID: "ocnano",
           name: "Anomaly / OC Nano",
           models: {},
@@ -781,7 +783,7 @@ test("a managed composer label follows direct connections, not picker filtering 
             ]
           : []),
       ],
-      connected: ["ocnano", "console-openai", ...(connected.direct ? ["openai"] : [])],
+      connected: ["opencode", "console-openai", ...(connected.direct ? ["openai"] : [])],
       default: {},
     }),
     onPrompt: (input) => void prompts.push(input.body),
@@ -1557,19 +1559,19 @@ test("marks a Console provider with its workspace only when it is also connected
     name: "ComposerConsoleProviders",
     provider: {
       all: [
-        managed("ocnano", "ocnano", "OC Nano", model("console-model", "Console Model")),
+        managed("opencode", "opencode", "OC Nano", model("console-model", "Console Model")),
         managed("console-google", "google", "Google", model("managed-gemini", "Managed Gemini")),
         managed("console-openai", "openai", "OpenAI", model("managed-gpt", "Managed GPT")),
         { id: "google", canonical: "google", name: "Google", models: model("direct-gemini", "Direct Gemini") },
       ],
-      connected: ["ocnano", "console-google", "console-openai", "google"],
-      default: { providerID: "ocnano", modelID: "console-model" },
+      connected: ["opencode", "console-google", "console-openai", "google"],
+      default: { providerID: "opencode", modelID: "console-model" },
     },
     seed: {
       storage: {
         "ocnano.global.dat:model": {
           user: [
-            ["ocnano", "console-model"],
+            ["opencode", "console-model"],
             ["console-google", "managed-gemini"],
             ["console-openai", "managed-gpt"],
             ["google", "direct-gemini"],
@@ -1584,13 +1586,13 @@ test("marks a Console provider with its workspace only when it is also connected
   const trigger = page.locator('[data-component="composer"] [data-action="composer-model"]')
   await trigger.click()
   const menu = page.getByRole("dialog", { name: "Select model", exact: true })
-  await expect(menu.getByRole("option", { name: "Direct Gemini", exact: true })).toBeVisible()
+  await expect(menu.locator('[data-option-key="google:direct-gemini"]')).toBeVisible()
   const headings = menu.locator('[data-slot="search-list-header"]')
   await expect(headings).toHaveCount(4)
-  await expect(headings.filter({ hasText: /^GoogleAnomaly$/ })).toHaveCount(1)
-  await expect(headings.filter({ hasText: /^Google$/ })).toHaveCount(1)
-  await expect(headings.filter({ hasText: /^OpenAI$/ })).toHaveCount(1)
-  await expect(headings.filter({ hasText: /^OcNano$/ })).toHaveCount(1)
+  await expect(menu.getByRole("group", { name: "Google Anomaly", exact: true })).toHaveCount(1)
+  await expect(menu.getByRole("group", { name: "Google", exact: true })).toHaveCount(1)
+  await expect(menu.getByRole("group", { name: "OpenAI", exact: true })).toHaveCount(1)
+  await expect(menu.getByRole("group", { name: "OC Nano", exact: true })).toHaveCount(1)
   await expect(menu.getByText(/Anomaly \//)).toHaveCount(0)
 })
 

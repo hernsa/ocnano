@@ -120,7 +120,7 @@ test("pointer selection, keyboard navigation, the empty state, and the local fin
 test("the narrow layout floats the results in the shared search list popover", async ({ page }) => {
   const view = await open(page, { count: 30 })
   await page.setViewportSize({ width: 390, height: 844 })
-  await view.search.fill("e")
+  await view.search.fill("o")
   const popover = view.settings.locator('.settings-search [data-component="search-list"][data-popover]')
   const body = popover.locator('[data-slot="search-list-body"]')
   await expect(body).toBeVisible()

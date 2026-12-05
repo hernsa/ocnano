@@ -1,5 +1,5 @@
 import { expect, test } from "@playwright/test"
-import { project, provider, sessionHref } from "../utils/app"
+import { builtInProvider, project, sessionHref } from "../utils/app"
 import { mockOcNanoServer } from "../utils/mock-server"
 import { expectAppVisible } from "../utils/waits"
 import { openSession } from "../utils/workspace"
@@ -120,13 +120,13 @@ test("restores each existing session's model and variant when switching tabs", a
   const sessions = ["A", "B"].map((name) => ({
     id: `ses_model_${name}`,
     title: `Model ${name}`,
-    model: { id: `model-${name}`, providerID: "ocnano", variant: "balanced" },
+    model: { id: `model-${name}`, providerID: "opencode", variant: "balanced" },
   }))
 
   await openSession(page, {
     name: "ModelSelection",
     sessions,
-    provider: provider(
+    provider: builtInProvider(
       ...sessions.map((session) => ({
         id: session.model.id,
         name: session.title,
@@ -175,13 +175,13 @@ test("keeps a variant picked in another directory's session with that session ac
     id: `ses_model_${item.name.toLowerCase()}`,
     title: `${item.name} session`,
     directory: item.directory,
-    model: { id: `model-${item.name.toLowerCase()}`, providerID: "ocnano", variant: "balanced" },
+    model: { id: `model-${item.name.toLowerCase()}`, providerID: "opencode", variant: "balanced" },
   }))
 
   await openSession(page, {
     name: "ModelHome",
     sessions,
-    provider: provider(
+    provider: builtInProvider(
       ...sessions.map((session) => ({
         id: session.model.id,
         name: session.title,
