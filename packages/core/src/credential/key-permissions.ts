@@ -55,7 +55,23 @@ export async function protectCredentialKey(filename: string) {
   await run(
     path.join(systemRoot, "System32", "WindowsPowerShell", "v1.0", "powershell.exe"),
     ["-NoLogo", "-NoProfile", "-NonInteractive", "-Command", restrictWindowsKey],
-    { env: { SystemRoot: systemRoot, OCNANO_KEY_ACL_TARGET: filename }, windowsHide: true },
+    {
+      // Give Windows PowerShell its ordinary profile/cache and temporary-directory paths without
+      // forwarding provider credentials or user-controlled module paths to the helper.
+      env: {
+        SystemRoot: systemRoot,
+        WINDIR: systemRoot,
+        USERPROFILE: process.env.USERPROFILE,
+        LOCALAPPDATA: process.env.LOCALAPPDATA,
+        APPDATA: process.env.APPDATA,
+        TEMP: process.env.TEMP,
+        TMP: process.env.TMP,
+        OCNANO_KEY_ACL_TARGET: filename,
+      },
+      windowsHide: true,
+      // Fail closed instead of leaving the credential service stuck at startup.
+      timeout: 10_000,
+    },
   ).catch((cause: unknown) => {
     throw new Error("Could not protect the Windows credential key", { cause })
   })
