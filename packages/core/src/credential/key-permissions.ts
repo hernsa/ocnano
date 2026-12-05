@@ -1,6 +1,7 @@
 import { spawn } from "node:child_process"
 import { chmod, lstat } from "node:fs/promises"
 import path from "node:path"
+import { protectWindowsKeyNative } from "./key-permissions-native.js"
 // chmod does not restrict the Windows DACL. Use the current token's SID so that localized
 // account names and domain-qualified users work, then verify the applied policy.
 const restrictWindowsKey = `
@@ -48,6 +49,13 @@ export async function protectCredentialKey(filename: string) {
   if (process.platform !== "win32") return chmod(filename, 0o600)
   const systemRoot = process.env.SystemRoot
   if (!systemRoot) throw new Error("SystemRoot is required to protect the Windows credential key")
+  try {
+    await protectWindowsKeyNative(filename, systemRoot)
+    return
+  } catch {
+    // The native path only accepts the exact protected policy. The legacy implementation
+    // can repair uncommon ACLs, but must also verify the policy before the file is used.
+  }
   await new Promise<void>((resolve, reject) => {
     const child = spawn(
       path.join(systemRoot, "System32", "WindowsPowerShell", "v1.0", "powershell.exe"),
