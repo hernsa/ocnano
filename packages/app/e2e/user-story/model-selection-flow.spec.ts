@@ -1,5 +1,6 @@
+import { builtInProvider } from "../utils/built-in-provider"
 import { expect, test } from "@playwright/test"
-import { builtInProvider, project, sessionHref } from "../utils/app"
+import { project, sessionHref } from "../utils/app"
 import { mockOcNanoServer } from "../utils/mock-server"
 import { expectAppVisible } from "../utils/waits"
 import { openSession } from "../utils/workspace"

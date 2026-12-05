@@ -184,17 +184,6 @@ export function provider(...models: ModelSeed[]) {
   }
 }
 
-// Use the canonical provider ID for cases that exercise built-in model behavior.
-export function builtInProvider(...models: Parameters<typeof provider>) {
-  const catalog = provider(...models)
-  return {
-    ...catalog,
-    all: catalog.all.map((item) => ({ ...item, id: "opencode" })),
-    connected: ["opencode"],
-    default: { ...catalog.default, providerID: "opencode" },
-  }
-}
-
 export const NO_PROVIDER = { all: [], connected: [], default: {} }
 
 // Pages oldest-first history the way the server does: newest `limit` items before the cursor.

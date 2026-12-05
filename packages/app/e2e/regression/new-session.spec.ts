@@ -1,7 +1,8 @@
+import { builtInProvider } from "../utils/built-in-provider"
 import { expect, test, type Locator, type Page } from "@playwright/test"
 import type { OcNanoEvent, SessionMessageInfo, WorktreeDirectory } from "@ocnano/client/promise"
 import { timelinePresets } from "@ocnano/session-ui/timeline/detail"
-import { builtInProvider, draftHref, expectPath, NO_PROVIDER, project, provider, seed, sessionHref, T0 } from "../utils/app"
+import { draftHref, expectPath, NO_PROVIDER, project, provider, seed, sessionHref, T0 } from "../utils/app"
 import { mockOcNanoServer } from "../utils/mock-server"
 import {
   newSessionLocation,
