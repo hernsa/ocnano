@@ -38,6 +38,8 @@ export async function protectWindowsKeyNative(filename: string, systemRoot: stri
     const [basename, descriptor, ...extra] = (await readFile(saved, "utf16le")).replace(/^\uFEFF/, "").split(/\r?\n/)
     if (basename !== path.basename(filename) || !descriptor || extra.some(Boolean))
       throw new Error("Invalid Windows credential ACL readback")
+    const redacted = descriptor.replaceAll(userSid, "CURRENT_TOKEN").replace(/S-1-\d+(?:-\d+)+/g, "OTHER_SID")
+    console.log("ACL shape:", redacted, "isAdminRid:", userSid.endsWith("-500"))
     return exactPolicy(descriptor, userSid)
   }
   try {

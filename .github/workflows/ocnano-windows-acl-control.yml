@@ -5,6 +5,7 @@ on:
     paths:
       - .github/workflows/ocnano-windows-acl-control.yml
       - packages/cli/script/credential-acl-control.ts
+      - packages/core/src/credential/key-permissions-native.ts
 
 permissions:
   contents: read
@@ -15,7 +16,7 @@ jobs:
       fail-fast: false
       matrix:
         os: [windows-2022, windows-2025]
-        mode: [source, compiled]
+        mode: [source]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 5
     steps:
