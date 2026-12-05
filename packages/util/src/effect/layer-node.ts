@@ -327,6 +327,9 @@ export function compile<A, E>(root: Graph<A, E>, options: CompileOptions = {}): 
   }) as Layer.Layer<A, E>
 }
 
+const traceLayerAcquisition = globalThis.process?.env.OCNANO_TRACE_STARTUP_LAYERS === "1"
+let acquisitionID = 0
+
 // The node's scope releases sequentially in reverse order, so a finalizer added before the build runs last and one
 // added after it runs first: together they bracket the release of everything this node acquired. The build must
 // not start before the first finalizer is added; Layer builds fork their scopes as soon as they are called.
@@ -337,7 +340,14 @@ function trackRelease<A, E, R>(name: string, scope: Scope.Scope, build: () => Ef
       scope,
       Effect.sync(() => settle()),
     )
+    const id = traceLayerAcquisition ? ++acquisitionID : undefined
+    const started = id === undefined ? 0 : performance.now()
+    if (id !== undefined) yield* Effect.logDebug("service startup layer " + id + " begin " + name)
     const result = yield* build()
+    if (id !== undefined)
+      yield* Effect.logDebug(
+        "service startup layer " + id + " ready " + name + " (" + Math.round(performance.now() - started) + "ms)",
+      )
     yield* Scope.addFinalizer(
       scope,
       Effect.sync(() => {

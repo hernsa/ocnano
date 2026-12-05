@@ -22,6 +22,11 @@ const ENCRYPTION_PREFIX = "ocnano-enc-v1:"
 const KEY_FILE = "credential.key"
 const KEY_LENGTH = 32
 
+// Opt-in fixture diagnostics: phase names only, never key paths, values, or credential metadata.
+function traceCredentialStartup(phase: string) {
+  if (process.env.OCNANO_TRACE_STARTUP_LAYERS === "1") console.error("credential startup: " + phase)
+}
+
 /**
  * The key encrypts rows in the shared database, so every process must find the
  * same file. The working directory differs between the desktop service, a CLI
@@ -38,6 +43,7 @@ function loadOrCreateKey(
   hasEncryptedRows: Effect.Effect<boolean>,
 ) {
   return Effect.gen(function* () {
+    traceCredentialStartup("key lock acquired")
     const keyPath = encryptionKeyPath(data)
     const exists = yield* Effect.tryPromise({
       try: async () => {
@@ -52,6 +58,7 @@ function loadOrCreateKey(
         return yield* Effect.die(new Error(`Credential key is ${existing.length} bytes, expected ${KEY_LENGTH}`))
       return Buffer.from(existing)
     }
+    traceCredentialStartup("no existing key; checking database")
     if (yield* hasEncryptedRows)
       return yield* Effect.die(new Error("Credential key is missing for encrypted credentials"))
     const key = randomBytes(KEY_LENGTH)
@@ -61,9 +68,12 @@ function loadOrCreateKey(
     yield* Effect.promise(async () => {
       try {
         await writeFile(temporary, "", { flag: "wx", mode: 0o600 })
+        traceCredentialStartup("applying permissions to new empty key file")
         await protectCredentialKey(temporary)
+        traceCredentialStartup("new key file permissions verified")
         await writeFile(temporary, key, { flush: true })
         await link(temporary, keyPath)
+        traceCredentialStartup("protected key file published")
       } finally {
         await rm(temporary, { force: true })
       }
@@ -185,10 +195,12 @@ const layer = Layer.effect(
       .get()
       .pipe(Effect.map((row) => row !== undefined), Effect.orDie)
     const key = yield* loadOrCreateKey(fs, flock, global.data, hasEncryptedRows)
+    traceCredentialStartup("key ready; starting credential migration")
     // Encrypt each existing value in place. Preserve the original JSON payload,
     // including fields older versions still need for decoding.
     const migrated = yield* db.transaction((tx) =>
       Effect.gen(function* () {
+        traceCredentialStartup("credential migration transaction opened")
         const legacy = yield* tx
           .select({ id: CredentialTable.id, value: CredentialTable.value, updated: CredentialTable.time_updated })
           .from(CredentialTable)
@@ -204,6 +216,7 @@ const layer = Layer.effect(
       }),
     ).pipe(flock.withLock("credential-migration", global.data), Effect.orDie)
     if (migrated) yield* Database.checkpointWal(db)
+    traceCredentialStartup("credential migration complete")
     const stored = (row: typeof CredentialTable.$inferSelect) => {
       if (!row.integration_id) return
       return new Info({

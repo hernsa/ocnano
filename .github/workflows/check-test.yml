@@ -105,6 +105,32 @@ jobs:
           git config --global user.email "bot@opencode.ai"
           git config --global user.name "ocnano"
 
+      - name: Install ripgrep for offline search tests
+        if: runner.os == 'Linux'
+        run: |
+          if ! command -v rg >/dev/null; then
+            sudo apt-get update -qq
+            sudo apt-get install -y ripgrep
+          fi
+          rg --version
+
+      - name: Install ripgrep for offline search tests (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $archive = Join-Path $env:RUNNER_TEMP 'ripgrep-15.1.0-x86_64-pc-windows-msvc.zip'
+          $target = Join-Path $env:RUNNER_TEMP 'ocnano-ripgrep'
+          $url = 'https://github.com/BurntSushi/ripgrep/releases/download/15.1.0/ripgrep-15.1.0-x86_64-pc-windows-msvc.zip'
+          Invoke-WebRequest -Uri $url -OutFile $archive
+          if ((Get-FileHash -LiteralPath $archive -Algorithm SHA256).Hash -ne '124510b94b6baa3380d051fdf4650eaa80a302c876d611e9dba0b2e18d87493a') {
+            throw 'Unexpected ripgrep archive checksum'
+          }
+          Expand-Archive -LiteralPath $archive -DestinationPath $target
+          $bin = Join-Path $target 'ripgrep-15.1.0-x86_64-pc-windows-msvc'
+          & (Join-Path $bin 'rg.exe') --version
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $bin >> $env:GITHUB_PATH
+
       - name: Run unit tests
         timeout-minutes: 20
         run: |

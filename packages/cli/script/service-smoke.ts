@@ -24,7 +24,9 @@ const env = {
   HOME: root,
   USERPROFILE: root,
   OCNANO_DB: path.join(root, "ocnano.db"),
+  OCNANO_DISABLE_MODELS_FETCH: "1",
   OCNANO_TEST_HOME: root,
+  OCNANO_TRACE_STARTUP_LAYERS: "1",
   XDG_CACHE_HOME: path.join(root, "cache"),
   XDG_CONFIG_HOME: path.join(root, "config"),
   XDG_DATA_HOME: path.join(root, "data"),
@@ -91,8 +93,7 @@ try {
 } finally {
   processes.forEach((process) => process.kill())
   await Promise.all(processes.map((process) => process.exited))
-  if (failure)
-    errors.push(fs.readFile(path.join(root, "data", "ocnano", "log", "ocnano.log"), "utf8").catch(() => ""))
+  if (failure) errors.push(fs.readFile(path.join(root, "data", "ocnano", "log", "ocnano.log"), "utf8").catch(() => ""))
 }
 
 const output = await Promise.all(errors)
@@ -101,13 +102,28 @@ await fs.rm(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 10
   console.error("Failed to remove service smoke-test directory", cause)
   failure ??= cause
 })
-if (failure)
-  throw new Error(output.filter(Boolean).join("\n") || "Compiled service lifecycle smoke test failed", {
-    cause: failure,
-  })
+if (failure) {
+  const logs = output.filter(Boolean).join("\n")
+  const phases = logs
+    .split(/\r?\n/)
+    .flatMap(
+      (line) =>
+        line.match(
+          /service startup: (?:building API routes|application services built|API routes built|restart continuity installed|API ready)/,
+        )?.[0] ?? [],
+    )
+  if (phases.length) console.error("Startup phases observed:", [...new Set(phases)].join(" → "))
+  console.error("Compiled service lifecycle smoke test failed:", failure)
+  if (logs) console.error(logs)
+  throw failure
+}
 
 function spawnService() {
-  const process = Bun.spawn([binary, "serve", "--service"], { env, stdout: "ignore", stderr: "pipe" })
+  const process = Bun.spawn([binary, "serve", "--service", "--log-level", "debug"], {
+    env,
+    stdout: "ignore",
+    stderr: "pipe",
+  })
   processes.push(process)
   errors.push(new Response(process.stderr).text())
   return process
@@ -159,15 +175,20 @@ async function verifyClientMcpSocket(url: string, token: string) {
 
 async function waitForReady(url: string, headers: HeadersInit) {
   const deadline = Date.now() + 20_000
+  let lastStatus: number | undefined
   while (Date.now() < deadline) {
     const response = await fetch(new URL("/api/info", url), {
       headers,
       signal: AbortSignal.timeout(1_000),
     }).catch(() => undefined)
     if (response?.ok) return Schema.decodeUnknownPromise(ServerInfo)(await response.json())
+    if (response) {
+      lastStatus = response.status
+      await response.body?.cancel().catch(() => undefined)
+    }
     await Bun.sleep(25)
   }
-  throw new Error("Compiled service did not become ready")
+  throw new Error(`Compiled service did not become ready (HTTP status: ${lastStatus ?? "no response"})`)
 }
 
 function exitsWithin(process: Bun.Subprocess, milliseconds: number) {

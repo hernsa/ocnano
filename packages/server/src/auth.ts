@@ -1,7 +1,7 @@
 export * as ServerAuth from "./auth"
 
 import { Context, Layer, Option, Redacted } from "effect"
-import { createHmac, timingSafeEqual } from "node:crypto"
+import { createHmac, randomBytes, timingSafeEqual } from "node:crypto"
 
 export type DecodedCredentials = {
   readonly username: string
@@ -31,7 +31,6 @@ export function required(config: Info) {
 }
 
 export function generateDefaultPassword(): string {
-  const { randomBytes } = require("node:crypto")
   return randomBytes(24).toString("base64url")
 }
 

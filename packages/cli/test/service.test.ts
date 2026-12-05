@@ -1,5 +1,6 @@
 import { NodeFileSystem } from "@effect/platform-node"
 import { validateRoutes } from "@opentunnel/client/effect"
+import { ServerInfo } from "@ocnano/protocol/groups/server"
 import { Service, type Info } from "@ocnano/client/effect/service"
 import { Global } from "@ocnano/util/global"
 import { OCNANO_VERSION } from "../src/version"
@@ -424,19 +425,30 @@ test("concurrent service processes elect one server", async () => {
     expect(new URL(info.url).port).toBe(String(port))
     expect((await Bun.file(config).json()).password).toBe(info.password)
     expect(await Bun.file(registration + ".lock").exists()).toBe(false)
-    expect(
-      await fetch(new URL("/api/info", info.url), {
-        headers: { authorization: "Basic " + btoa(`ocnano:${info.password}`) },
-      }).then((response) => response.json()),
-    ).toMatchObject({
+    // Registration is written before the application services are ready.
+    const serverInfo = await (async () => {
+      const limit = Date.now() + 20_000
+      while (Date.now() < limit) {
+        const response = await fetch(new URL("/api/info", info.url), {
+          headers: { authorization: "Basic " + btoa(`ocnano:${info.password}`) },
+          signal: AbortSignal.timeout(2_000),
+        })
+        if (response.status === 200) return Schema.decodeUnknownPromise(ServerInfo)(await response.json())
+        if (response.status !== 503) throw new Error(`Unexpected service status ${response.status}`)
+        await response.body?.cancel()
+        await Bun.sleep(40)
+      }
+      throw new Error("Elected service did not finish startup")
+    })()
+    expect(serverInfo).toMatchObject({
       version: info.version,
       pid: info.pid,
       hostname: os.hostname(),
       urls: [info.url],
-      // The server reports the canonical tmp directory; Windows os.tmpdir() can be an 8.3 short name.
-      paths: { tmp: await fs.realpath(path.join(os.tmpdir(), "ocnano")) },
       capabilities: { persistentPty: true },
     })
+    // Windows can represent this directory by its 8.3 name before normalization.
+    expect(await fs.realpath(serverInfo.paths.tmp)).toBe(await fs.realpath(path.join(os.tmpdir(), "ocnano")))
     const contender = Bun.spawn(command, { env, stderr: "pipe", stdout: "ignore" })
     try {
       const contenderExited = await Promise.race([

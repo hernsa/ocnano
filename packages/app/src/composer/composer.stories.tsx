@@ -375,6 +375,7 @@ type FlowArgs = {
 }
 
 export default {
+  id: "ocnano-composer-flow",
   title: "OC Nano/Composer/Flow",
   component: Composer,
   parameters: { layout: "centered" },

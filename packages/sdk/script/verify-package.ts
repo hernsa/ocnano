@@ -25,6 +25,11 @@ const temporary = await mkdtemp(join(tmpdir(), "ocnano-sdk-package-"))
 const archives = new Map<string, string>()
 
 try {
+  // The terminal shim is already JavaScript and lives in a nested workspace.
+  const pty = join(temporary, "pty.tgz")
+  await $`bun pm pack --filename ${pty} --ignore-scripts --quiet`.cwd(join(root, "packages/process-daemon/npm"))
+  archives.set("@opencode/pty", pty)
+
   for (const name of names) {
     const directory = join(root, "packages", name)
     await $`bun run build`.cwd(directory)
@@ -102,12 +107,12 @@ try {
     Bun.write(
       join(consumer, "worker.js"),
       `import { bodyDigest } from "@ocnano/core/models-dev"
-import { OC NanoWorkerd } from "@ocnano/sdk/workerd"
+import { OcNanoWorkerd } from "@ocnano/sdk/workerd"
 
-export class OC NanoDO {
+export class OcNanoDO {
   constructor(state) {
     this.configurations = 0
-    this.ocnano = state.blockConcurrencyWhile(() => OC NanoWorkerd.create({
+    this.ocnano = state.blockConcurrencyWhile(() => OcNanoWorkerd.create({
       storage: state.storage,
       app: { version: "packed-workerd" },
       models: { fetch: false },
@@ -171,7 +176,7 @@ const miniflare = new Miniflare({
   compatibilityFlags: ["nodejs_compat"],
   modules: true,
   scriptPath: fileURLToPath(new URL("./dist/worker.js", import.meta.url)),
-  durableObjects: { OCNANO: { className: "OC NanoDO", useSQLite: true } },
+  durableObjects: { OCNANO: { className: "OcNanoDO", useSQLite: true } },
 })
 
 try {
@@ -198,7 +203,7 @@ try {
 ])
 
 for (const module of modules) {
-  const api = module.OC Nano ?? module.OC NanoWorkerd
+  const api = module.OcNano ?? module.OcNanoWorkerd
   if (typeof api?.create !== "function") throw new Error("Packed SDK entrypoint is missing create()")
 }
 `,

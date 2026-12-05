@@ -108,7 +108,7 @@ it.live("manages schedules through the experimental API when enabled and honors 
         until: { run: "printf ready" },
         prompt: "ready now",
       })
-      expect(matched.data).toMatchObject({
+      expect(matched).toMatchObject({
         status: "done",
         lastOutcome: "fired",
         lastOutput: "ready",
