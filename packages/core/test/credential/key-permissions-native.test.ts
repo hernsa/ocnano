@@ -27,6 +27,9 @@ test.skipIf(process.platform !== "win32")("applies and verifies exact permission
     execFileSync(icacls, [weak, "/grant:r", "*S-1-5-32-544:F", "/L"], { timeout: 3_000, windowsHide: true })
     await expect(protectWindowsKeyNative(weak, systemRoot)).rejects.toThrow("not the expected protected policy")
     expect(await readFile(weak)).toEqual(data)
+    await protectWindowsKeyNative(weak, systemRoot, true)
+    await protectWindowsKeyNative(weak, systemRoot)
+    expect(await readFile(weak)).toEqual(data)
   } finally {
     await Promise.all([empty, published, weak].map((file) => rm(file, { force: true })))
     await rmdir(scratch)

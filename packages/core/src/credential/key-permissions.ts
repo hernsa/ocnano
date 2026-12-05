@@ -50,7 +50,7 @@ export async function protectCredentialKey(filename: string) {
   const systemRoot = process.env.SystemRoot
   if (!systemRoot) throw new Error("SystemRoot is required to protect the Windows credential key")
   try {
-    await protectWindowsKeyNative(filename, systemRoot)
+    await protectWindowsKeyNative(filename, systemRoot, true)
     return
   } catch {
     // The native path only accepts the exact protected policy. The legacy implementation

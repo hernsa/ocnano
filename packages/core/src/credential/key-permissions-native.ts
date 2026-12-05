@@ -21,7 +21,7 @@ function exactPolicy(descriptor: string, userSid: string, localAdministrator: bo
 }
 
 /** Verify the actual DACL before any bytes are written or read by the caller. */
-export async function protectWindowsKeyNative(filename: string, systemRoot: string) {
+export async function protectWindowsKeyNative(filename: string, systemRoot: string, repair = false) {
   const file = await lstat(filename)
   if (!file.isFile()) throw new Error("The credential key must be a regular file")
   const system32 = path.join(systemRoot, "System32")
@@ -46,15 +46,17 @@ export async function protectWindowsKeyNative(filename: string, systemRoot: stri
     return exactPolicy(descriptor, userSid, localAdministrator)
   }
   try {
-    // Change only an empty file here. Any existing nonconforming key goes through the legacy exact ACL setter.
-    if (file.size === 0) {
-      await run(icacls, [filename, "/grant:r", ...principals.map((sid) => "*" + sid + ":F"), "/inheritance:r", "/L"], options)
-    }
-    if (file.size === 0 && !(await read())) {
-      // Some Windows installations add an explicit Administrators grant to newly created files.
-      // Remove that grant on the empty file only. The subsequent readback still rejects every extra ACE.
-      await run(icacls, [filename, "/remove:g", "*S-1-5-32-544", "/L"], options)
-    }
+    if (await read()) return
+    if (file.size !== 0 && !repair) throw new Error("Windows credential key ACL is not the expected protected policy")
+
+    // Remove inherited access and replace the intended principals' grants. This touches permissions only;
+    // an existing key's content must not be replaced when upgrading an older profile.
+    await run(icacls, [filename, "/grant:r", ...principals.map((sid) => "*" + sid + ":F"), "/inheritance:r", "/L"], options)
+    if (await read()) return
+
+    // Some Windows installations explicitly grant Administrators access on the original file.
+    // Do not accept it or any other extra ACE: the readback must still match the exact two-principal policy.
+    await run(icacls, [filename, "/remove:g", "*S-1-5-32-544", "/L"], options)
     if (!(await read())) throw new Error("Windows credential key ACL is not the expected protected policy")
   } finally {
     await rm(saved, { force: true })
